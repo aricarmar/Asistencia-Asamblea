@@ -302,8 +302,6 @@ class TarjetaLocal extends StatelessWidget {
                     : 'Apoderado',
                 valor: '${local.apoderado!.nombre}\nC.C. ${local.apoderado!.cedula}',
               ),
-            if (local.pin != null)
-              Dato(icono: Icons.pin_outlined, etiqueta: 'PIN del local (no lo compartas)', valor: local.pin!),
             if (mostrarAsistencia) ...[
               const SizedBox(height: 10),
               a != null

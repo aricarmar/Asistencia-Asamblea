@@ -8,7 +8,7 @@ const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Cent
 
 const CONSULTAS = {
   locales: `SELECT id, numero, coeficiente::text AS coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre,
-              apoderado_cedula, apoderado_registrado_por, activo, actualizado_en, pin FROM locales ORDER BY id`,
+              apoderado_cedula, apoderado_registrado_por, activo, actualizado_en FROM locales ORDER BY id`,
   asambleas: `SELECT id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado, abierta_en, cerrada_en, creado_en,
               orden_dia, punto_actual FROM asambleas ORDER BY id`,
   asistencias: `SELECT id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente::text AS coeficiente,
@@ -61,11 +61,10 @@ async function importar({ cuerpo }) {
     for (const l of t.locales) {
       await bd.query(
         `INSERT INTO locales (id, numero, coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre, apoderado_cedula,
-           apoderado_registrado_por, activo, actualizado_en, pin)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()),
-           COALESCE($11, lpad((floor(random() * 10000))::int::text, 4, '0')))`,
+           apoderado_registrado_por, activo, actualizado_en)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()))`,
         [l.id, l.numero, l.coeficiente, l.propietario_nombre, l.propietario_cedula, l.apoderado_nombre, l.apoderado_cedula,
-          l.apoderado_registrado_por, l.activo !== false, l.actualizado_en, l.pin || null]
+          l.apoderado_registrado_por, l.activo !== false, l.actualizado_en]
       );
     }
     for (const a of t.asambleas) {
@@ -102,7 +101,7 @@ async function importar({ cuerpo }) {
     }
     if (Array.isArray(t.configuracion)) {
       await bd.query('DELETE FROM configuracion');
-      for (const c of t.configuracion) {
+      for (const c of t.configuracion.filter((x) => x.clave !== 'exigir_pin')) {
         await bd.query('INSERT INTO configuracion (clave, valor) VALUES ($1, $2)', [c.clave, String(c.valor)]);
       }
     }

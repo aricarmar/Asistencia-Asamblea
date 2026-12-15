@@ -85,10 +85,8 @@ CREATE TABLE IF NOT EXISTS votos (
 
 CREATE INDEX IF NOT EXISTS votos_pregunta ON votos (pregunta_id);
 
--- PIN de cada local (se entrega con la convocatoria). Se genera solo.
-ALTER TABLE locales ADD COLUMN IF NOT EXISTS pin VARCHAR(6);
-ALTER TABLE locales ALTER COLUMN pin SET DEFAULT lpad((floor(random() * 10000))::int::text, 4, '0');
-UPDATE locales SET pin = lpad((floor(random() * 10000))::int::text, 4, '0') WHERE pin IS NULL OR pin = '';
+-- El PIN por local se quitó: se borra la columna si existía.
+ALTER TABLE locales DROP COLUMN IF EXISTS pin;
 
 -- Orden del día de la asamblea (un punto por línea) y el punto que se está tratando.
 ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS orden_dia TEXT NOT NULL DEFAULT '';
@@ -104,3 +102,4 @@ CREATE TABLE IF NOT EXISTS configuracion (
   clave  VARCHAR(50) PRIMARY KEY,
   valor  TEXT        NOT NULL
 );
+DELETE FROM configuracion WHERE clave = 'exigir_pin';

@@ -8,7 +8,8 @@ import '../util.dart';
 import 'identificacion.dart';
 import 'ingreso_admin.dart';
 
-/// Primera pantalla: solo se escribe el número del local.
+/// Primera pantalla: se elige quién entra (propietario o apoderado, administradora o logística).
+/// Propietarios y apoderados escriben luego el número de su local.
 class IngresoPantalla extends StatefulWidget {
   const IngresoPantalla({super.key});
 
@@ -18,6 +19,9 @@ class IngresoPantalla extends StatefulWidget {
 
 class _IngresoPantallaState extends State<IngresoPantalla> {
   final _numero = TextEditingController();
+
+  /// false = elegir quién entra; true = escribir el número del local.
+  bool _esLocal = false;
   bool _cargando = false;
   bool _lento = false;
   Timer? _temporizador;
@@ -46,18 +50,14 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
       if (mounted && _cargando) setState(() => _lento = true);
     });
     try {
-      final datos = await Api.i.get('/api/publico/identificar/${Uri.encodeComponent(numero)}');
+      final datos = await Api.i.get('/api/publico/local/${Uri.encodeComponent(numero)}');
       if (!mounted) return;
       _temporizador?.cancel();
       setState(() {
         _cargando = false;
         _lento = false;
       });
-      // La administradora y logística escriben su usuario en la misma casilla y luego la contraseña.
-      final Widget siguiente = datos['tipo'] == 'personal'
-          ? IngresoAdminPantalla(usuario: '${datos['usuario']}', rol: '${datos['rol']}')
-          : IdentificacionPantalla(datos: datos);
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => siguiente));
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => IdentificacionPantalla(datos: datos)));
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } finally {
@@ -70,6 +70,15 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
       }
     }
   }
+
+  void _entrarPersonal(String usuario, String rol) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => IngresoAdminPantalla(usuario: usuario, rol: rol)));
+  }
+
+  void _volver() => setState(() {
+        _esLocal = false;
+        _error = null;
+      });
 
   Future<void> _configurarServidor() async {
     final campo = TextEditingController(text: Api.i.baseUrl);
@@ -109,7 +118,12 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
     final anchoLogo = (alto * 0.30).clamp(170.0, 260.0);
     final compacto = alto < 720;
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_esLocal,
+      onPopInvokedWithResult: (salio, _) {
+        if (!salio) _volver();
+      },
+      child: Scaffold(
       body: Container(
         decoration: fondoDegradado(context),
         child: SafeArea(
@@ -142,57 +156,94 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
                             style: TextStyle(color: Colors.white70),
                           ),
                           SizedBox(height: compacto ? 18 : 26),
-                          _etiqueta('NÚMERO DE LOCAL'),
-                          TextField(
-                            controller: _numero,
-                            autofocus: true,
-                            textAlign: TextAlign.center,
-                            keyboardType: TextInputType.text,
-                            textCapitalization: TextCapitalization.characters,
-                            textInputAction: TextInputAction.go,
-                            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 2),
-                            decoration: const InputDecoration(
-                              hintText: 'Ej: 12',
-                              prefixIcon: Icon(Icons.storefront_outlined),
+                          if (!_esLocal) ...[
+                            const Text(
+                              '¿Quién va a entrar?',
+                              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
                             ),
-                            onSubmitted: (_) {
-                              if (!_cargando) _continuar();
-                            },
-                          ),
-                          if (_error != null) ...[
-                            const SizedBox(height: 12),
-                            _caja(_error!, Colores.rojoSuave, Colores.rojo),
-                          ],
-                          SizedBox(height: compacto ? 14 : 18),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 52,
-                            child: FilledButton(
-                              style: FilledButton.styleFrom(
-                                // En modo oscuro el botón es verde para que no se pierda en el fondo.
-                                backgroundColor: oscuro ? ColoresOscuros.primario : Colors.black,
-                                foregroundColor: oscuro ? ColoresOscuros.pagina : Colors.white,
-                                shape: const StadiumBorder(),
+                            const SizedBox(height: 14),
+                            _OpcionRol(
+                              icono: Icons.storefront,
+                              titulo: 'Propietario o apoderado',
+                              subtitulo: 'Entra con el número de tu local',
+                              destacada: true,
+                              alTocar: () => setState(() {
+                                _esLocal = true;
+                                _error = null;
+                              }),
+                            ),
+                            _OpcionRol(
+                              icono: Icons.admin_panel_settings_outlined,
+                              titulo: 'Administradora',
+                              subtitulo: 'Asambleas, locales e informes',
+                              alTocar: () => _entrarPersonal('admin', 'administradora'),
+                            ),
+                            _OpcionRol(
+                              icono: Icons.support_agent,
+                              titulo: 'Logística',
+                              subtitulo: 'Asistencia y votaciones',
+                              alTocar: () => _entrarPersonal('logistica', 'logistica'),
+                            ),
+                          ] else ...[
+                            _etiqueta('NÚMERO DE LOCAL'),
+                            TextField(
+                              controller: _numero,
+                              autofocus: true,
+                              textAlign: TextAlign.center,
+                              keyboardType: TextInputType.text,
+                              textCapitalization: TextCapitalization.characters,
+                              textInputAction: TextInputAction.go,
+                              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: 2),
+                              decoration: const InputDecoration(
+                                hintText: 'Ej: 12',
+                                prefixIcon: Icon(Icons.storefront_outlined),
                               ),
-                              onPressed: _cargando ? null : _continuar,
-                              child: _cargando
-                                  ? const SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                    )
-                                  : const Text(
-                                      'INGRESAR',
-                                      style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1),
-                                    ),
+                              onSubmitted: (_) {
+                                if (!_cargando) _continuar();
+                              },
                             ),
-                          ),
-                          if (_lento) ...[
-                            const SizedBox(height: 12),
-                            _caja(
-                              'Conectando con el servidor… Si estuvo inactivo, puede tardar hasta un minuto en despertar.',
-                              Colores.ambarSuave,
-                              Colores.texto,
+                            if (_error != null) ...[
+                              const SizedBox(height: 12),
+                              _caja(_error!, Colores.rojoSuave, Colores.rojo),
+                            ],
+                            SizedBox(height: compacto ? 14 : 18),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 52,
+                              child: FilledButton(
+                                style: FilledButton.styleFrom(
+                                  // En modo oscuro el botón es verde para que no se pierda en el fondo.
+                                  backgroundColor: oscuro ? ColoresOscuros.primario : Colors.black,
+                                  foregroundColor: oscuro ? ColoresOscuros.pagina : Colors.white,
+                                  shape: const StadiumBorder(),
+                                ),
+                                onPressed: _cargando ? null : _continuar,
+                                child: _cargando
+                                    ? const SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Text(
+                                        'INGRESAR',
+                                        style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1),
+                                      ),
+                              ),
+                            ),
+                            if (_lento) ...[
+                              const SizedBox(height: 12),
+                              _caja(
+                                'Conectando con el servidor… Si estuvo inactivo, puede tardar hasta un minuto en despertar.',
+                                Colores.ambarSuave,
+                                Colores.texto,
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(foregroundColor: Colors.white),
+                              onPressed: _volver,
+                              icon: const Icon(Icons.arrow_back),
+                              label: const Text('Volver'),
                             ),
                           ],
                         ],
@@ -220,6 +271,7 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -237,4 +289,72 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
         decoration: BoxDecoration(color: fondo, borderRadius: BorderRadius.circular(Radios.fila)),
         child: Text(texto, style: TextStyle(color: color)),
       );
+}
+
+
+/// Botón grande para elegir quién entra.
+class _OpcionRol extends StatelessWidget {
+  final IconData icono;
+  final String titulo;
+  final String subtitulo;
+  final bool destacada;
+  final VoidCallback alTocar;
+
+  const _OpcionRol({
+    required this.icono,
+    required this.titulo,
+    required this.subtitulo,
+    required this.alTocar,
+    this.destacada = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final oscuro = Theme.of(context).brightness == Brightness.dark;
+    final fondo = oscuro ? ColoresOscuros.tarjeta : Colors.white;
+    final texto = oscuro ? Colors.white : Colores.texto;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: fondo,
+        borderRadius: BorderRadius.circular(Radios.tarjeta),
+        elevation: destacada ? 4 : 1,
+        shadowColor: Colors.black38,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Radios.tarjeta),
+          onTap: alTocar,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: destacada ? 20 : 14),
+            child: Row(
+              children: [
+                Container(
+                  width: destacada ? 52 : 44,
+                  height: destacada ? 52 : 44,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(colors: [Colores.verde, Colores.lima]),
+                  ),
+                  child: Icon(icono, color: Colors.white, size: destacada ? 28 : 24),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        titulo,
+                        style: TextStyle(color: texto, fontSize: destacada ? 19 : 16, fontWeight: FontWeight.w800),
+                      ),
+                      Text(subtitulo, style: TextStyle(color: texto.withAlpha(170), fontSize: 13)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: texto.withAlpha(150)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

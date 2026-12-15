@@ -21,7 +21,7 @@ const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Cent
 const ROLES_ASISTENTE = ['propietario', 'apoderado'];
 
 const CAMPOS_LOCAL = `l.id, l.numero, l.coeficiente::float8 AS coeficiente, l.propietario_nombre, l.propietario_cedula,
-  l.apoderado_nombre, l.apoderado_cedula, l.apoderado_registrado_por, l.activo, l.pin`;
+  l.apoderado_nombre, l.apoderado_cedula, l.apoderado_registrado_por, l.activo`;
 
 const CAMPOS_ASAMBLEA = `id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado,
   to_char(abierta_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_apertura,
@@ -60,8 +60,6 @@ function presentarLocal(l, completo, asistencia = null) {
       : null,
     activo: l.activo,
     asistencia: presentarAsistencia(asistencia, completo),
-    // El PIN solo lo ven la administradora y logística (para ayudar a quien lo perdió).
-    pin: completo ? l.pin || null : undefined,
   };
 }
 
@@ -74,37 +72,6 @@ function localesDeSesion(sesion) {
 
 function firmarSesion(rol, locales, nombre, cedula) {
   return firmar({ rol, local_id: locales[0].id, locales, nombre, cedula });
-}
-
-// ---------- PIN del local ----------
-
-const MAX_INTENTOS_PIN = 5;
-const BLOQUEO_PIN_MS = 5 * 60 * 1000;
-const intentosPin = new Map();
-
-function verificarPin(local, pin, configuracion) {
-  if (!configuracion.exigir_pin) return;
-  const ahora = Date.now();
-  let registro = intentosPin.get(local.id);
-  if (registro && registro.hasta && registro.hasta <= ahora) registro = null;
-  if (registro && registro.hasta > ahora) {
-    const minutos = Math.ceil((registro.hasta - ahora) / 60000);
-    throw new ErrorApi(429, `Demasiados intentos con el local ${local.numero}. Espera ${minutos} minuto(s) o pide ayuda a logística.`);
-  }
-  const escrito = String(pin ?? '').replace(/\D/g, '');
-  if (!escrito) throw new ErrorApi(400, `Escribe el PIN del local ${local.numero}. Te lo entregó la administración con la convocatoria.`);
-  if (escrito === String(local.pin || '')) {
-    intentosPin.delete(local.id);
-    return;
-  }
-  const fallos = (registro ? registro.fallos : 0) + 1;
-  if (fallos >= MAX_INTENTOS_PIN) {
-    intentosPin.set(local.id, { fallos: 0, hasta: ahora + BLOQUEO_PIN_MS });
-    throw new ErrorApi(429, `PIN incorrecto. El local ${local.numero} quedó bloqueado 5 minutos. Pide ayuda a logística.`);
-  }
-  intentosPin.set(local.id, { fallos, hasta: 0 });
-  const quedan = MAX_INTENTOS_PIN - fallos;
-  throw new ErrorApi(403, `El PIN del local ${local.numero} no es correcto. Te ${quedan === 1 ? 'queda 1 intento' : `quedan ${quedan} intentos`}.`);
 }
 
 // Límite de locales que una misma persona puede representar como apoderada (0 = sin límite).
@@ -271,11 +238,10 @@ async function consultarLocalPublico({ parametros }) {
   const local = await buscarLocalPorNumero(parametros.numero);
   const asamblea = await asambleaAbierta();
   const asistencia = asamblea ? await asistenciaDeLocal(asamblea.id, local.id) : null;
-  const configuracion = await leerConfiguracion();
-  return { local: presentarLocalPublico(local, asistencia), asamblea, exigir_pin: configuracion.exigir_pin };
+  return { local: presentarLocalPublico(local, asistencia), asamblea };
 }
 
-// Una sola casilla de ingreso: si lo escrito es el usuario de la administradora o de logística,
+// (Versiones anteriores de la app) Una sola casilla de ingreso: si lo escrito es el usuario de la administradora o de logística,
 // la app pide la contraseña; si no, se busca como número de local.
 async function identificar({ parametros }) {
   const texto = String(parametros.texto || '').trim().toLowerCase();
@@ -291,7 +257,6 @@ async function identificar({ parametros }) {
 async function ingresarConLocal({ cuerpo }) {
   const tipo = String(cuerpo.tipo || '').toLowerCase();
   const configuracion = await leerConfiguracion();
-  verificarPin(await buscarLocalPorNumero(cuerpo.numero), cuerpo.pin, configuracion);
   const resultado = await transaccion(async (bd) => {
     const local = await buscarLocalPorNumero(cuerpo.numero, bd);
     const persona = personaQueAsiste(local, tipo, cuerpo.apoderado_nombre, cuerpo.apoderado_cedula);
@@ -327,7 +292,7 @@ async function ingresarConLocal({ cuerpo }) {
   };
 }
 
-// Quien representa varios locales los agrega a su sesión (cada uno con su PIN) y vota una sola vez por todos.
+// Quien representa varios locales los agrega a su sesión y vota una sola vez por todos.
 async function agregarLocal({ sesion, cuerpo }) {
   if (!ROLES_ASISTENTE.includes(sesion.rol)) throw new ErrorApi(403, 'Esta opción es para propietarios y apoderados.');
   const tipo = String(cuerpo.tipo || '').toLowerCase();
@@ -337,7 +302,6 @@ async function agregarLocal({ sesion, cuerpo }) {
   const configuracion = await leerConfiguracion();
   const buscado = await buscarLocalPorNumero(cuerpo.numero);
   if (actuales.some((l) => l.id === buscado.id)) throw new ErrorApi(409, `El local ${buscado.numero} ya está en tu sesión.`);
-  verificarPin(buscado, cuerpo.pin, configuracion);
 
   const resultado = await transaccion(async (bd) => {
     const local = await buscarLocalPorNumero(cuerpo.numero, bd);
@@ -917,45 +881,6 @@ async function cambiarPunto({ parametros, cuerpo }) {
   return { asamblea: await asambleaElegida(id) };
 }
 
-// ---------- PIN de los locales ----------
-
-const PIN_ALEATORIO = `lpad((floor(random() * 10000))::int::text, 4, '0')`;
-
-async function generarPines({ cuerpo }) {
-  const todos = cuerpo.todos === true;
-  const { rowCount } = await consulta(
-    todos
-      ? `UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE activo`
-      : `UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE activo AND (pin IS NULL OR pin = '')`
-  );
-  intentosPin.clear();
-  return { ok: true, actualizados: rowCount };
-}
-
-async function generarPinLocal({ parametros }) {
-  const { rows } = await consulta(`UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE id = $1 RETURNING pin, numero`, [Number(parametros.id)]);
-  if (!rows[0]) throw new ErrorApi(404, 'Ese local no existe.');
-  intentosPin.delete(Number(parametros.id));
-  return { ok: true, numero: rows[0].numero, pin: rows[0].pin };
-}
-
-// Tarjetas para imprimir y entregar con la convocatoria (una por local).
-async function tarjetasPin() {
-  const { rows } = await consulta(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.activo ORDER BY ${ORDEN_NATURAL}`);
-  const e = escaparHtml;
-  const tarjetas = rows.map((l) => `<div class="t"><div class="m">${e(COPROPIEDAD)}</div><div class="l">Local ${e(l.numero)}</div>
-    <div class="n">${e(l.propietario_nombre)}</div><div class="p">PIN: <b>${e(l.pin || '----')}</b></div>
-    <div class="i">Para entrar a la asamblea escribe tu número de local y este PIN. No lo compartas.</div></div>`).join('');
-  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>PIN de los locales</title>
-<style>body{font-family:Arial,Helvetica,sans-serif;margin:16px} .boton{margin-bottom:12px;padding:8px 14px;font-size:14px}
-.g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} .t{border:2px dashed #8DC53C;border-radius:14px;padding:12px;break-inside:avoid}
-.m{color:#2F7D32;font-weight:bold;font-size:11px;text-transform:uppercase} .l{font-size:22px;font-weight:bold;margin-top:4px}
-.n{color:#555;font-size:12px;margin-bottom:6px} .p{font-size:20px} .p b{letter-spacing:4px;font-size:26px} .i{font-size:11px;color:#555;margin-top:6px}
-@media print{.boton{display:none} body{margin:8mm}}</style></head><body>
-<button class="boton" onclick="window.print()">Imprimir o guardar como PDF</button><div class="g">${tarjetas}</div></body></html>`;
-  return { __crudo: true, tipo: 'text/html; charset=utf-8', cuerpo: html };
-}
-
 async function cambiarClave({ sesion, cuerpo }) {
   const { rows } = await consulta('SELECT clave_hash FROM administradores WHERE id = $1', [sesion.admin_id]);
   if (!rows[0] || !compararClave(cuerpo.actual || '', rows[0].clave_hash)) throw new ErrorApi(400, 'La contraseña actual no es correcta.');
@@ -987,9 +912,6 @@ const rutas = [
   ['POST', '/api/admin/locales/ejemplo', cargarEjemplo, 'admin'],
   ['POST', '/api/admin/locales/borrar-todos', borrarTodosLosLocales, 'admin'],
   ['DELETE', '/api/admin/locales/:id/apoderado', quitarApoderado, 'admin'],
-  ['POST', '/api/admin/locales/pines', generarPines, 'admin'],
-  ['POST', '/api/admin/locales/:id/pin', generarPinLocal, 'admin'],
-  ['GET', '/api/admin/informes/pines', tarjetasPin, 'admin'],
   ['PUT', '/api/admin/asambleas/:id/orden', editarOrdenDia, 'admin'],
   ['PUT', '/api/gestion/asambleas/:id/punto', cambiarPunto, 'gestion'],
   ['PUT', '/api/admin/locales/:id', editarLocal, 'admin'],

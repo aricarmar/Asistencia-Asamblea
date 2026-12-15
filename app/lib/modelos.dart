@@ -68,9 +68,6 @@ class Local {
   final bool activo;
   final Asistencia? asistencia;
 
-  /// Solo llega para la administradora y logística.
-  final String? pin;
-
   Local({
     required this.id,
     required this.numero,
@@ -79,7 +76,6 @@ class Local {
     required this.apoderado,
     required this.activo,
     required this.asistencia,
-    this.pin,
   });
 
   bool get presente => asistencia != null;
@@ -92,7 +88,6 @@ class Local {
         apoderado: Persona.desde(j['apoderado']),
         activo: j['activo'] != false,
         asistencia: Asistencia.desde(j['asistencia']),
-        pin: _texto(j['pin']),
       );
 }
 

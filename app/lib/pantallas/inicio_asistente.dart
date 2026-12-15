@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../modelos.dart';
 import '../servicios/api.dart';
@@ -277,7 +276,7 @@ class _MiAsistenciaPestanaState extends State<MiAsistenciaPestana> with Refresco
                   ],
                 ),
                 Text(
-                  '¿Representas otro local (como propietario o con poder)? Agrégalo con su PIN y votas una sola vez por todos.',
+                  '¿Representas otro local (como propietario o con poder)? Agrégalo y votas una sola vez por todos.',
                   style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
                 ),
                 const SizedBox(height: 6),
@@ -294,7 +293,7 @@ class _MiAsistenciaPestanaState extends State<MiAsistenciaPestana> with Refresco
   }
 }
 
-/// Agregar a la sesión otro local que la persona representa (con su PIN).
+/// Agregar a la sesión otro local que la persona representa.
 class _DialogoAgregarLocal extends StatefulWidget {
   const _DialogoAgregarLocal();
 
@@ -304,7 +303,6 @@ class _DialogoAgregarLocal extends StatefulWidget {
 
 class _DialogoAgregarLocalState extends State<_DialogoAgregarLocal> {
   final _numero = TextEditingController();
-  final _pin = TextEditingController();
   Map<String, dynamic>? _encontrado;
   String _tipo = 'apoderado';
   bool _ocupado = false;
@@ -313,11 +311,8 @@ class _DialogoAgregarLocalState extends State<_DialogoAgregarLocal> {
   @override
   void dispose() {
     _numero.dispose();
-    _pin.dispose();
     super.dispose();
   }
-
-  bool get _exigePin => _encontrado?['exigir_pin'] == true;
 
   Future<void> _buscar() async {
     final n = _numero.text.trim();
@@ -350,10 +345,6 @@ class _DialogoAgregarLocalState extends State<_DialogoAgregarLocal> {
       await _buscar();
       return;
     }
-    if (_exigePin && _pin.text.trim().length < 4) {
-      setState(() => _error = 'Escribe el PIN de 4 dígitos de ese local.');
-      return;
-    }
     setState(() {
       _ocupado = true;
       _error = null;
@@ -363,7 +354,6 @@ class _DialogoAgregarLocalState extends State<_DialogoAgregarLocal> {
       final r = await Api.i.post('/api/acceso/agregar', {
         'numero': local['numero'],
         'tipo': _tipo,
-        if (_exigePin) 'pin': _pin.text.trim(),
       });
       await Api.i.guardarSesion(r);
       if (!mounted) return;
@@ -422,22 +412,6 @@ class _DialogoAgregarLocalState extends State<_DialogoAgregarLocal> {
                   selected: {_tipo},
                   onSelectionChanged: (v) => setState(() => _tipo = v.first),
                 ),
-                if (_exigePin) ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _pin,
-                    keyboardType: TextInputType.number,
-                    obscureText: true,
-                    maxLength: 6,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: InputDecoration(
-                      labelText: 'PIN del local ${local.numero}',
-                      counterText: '',
-                      prefixIcon: const Icon(Icons.pin_outlined),
-                    ),
-                    onSubmitted: (_) => _agregar(),
-                  ),
-                ],
               ],
               if (_error != null) ...[
                 const SizedBox(height: 10),

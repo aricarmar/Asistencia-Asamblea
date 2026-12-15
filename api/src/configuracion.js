@@ -4,7 +4,6 @@ const { consulta } = require('./bd');
 const { ErrorApi } = require('./utilidades');
 
 const VALORES_POR_DEFECTO = {
-  exigir_pin: 'si', // pedir el PIN del local al ingresar
   max_locales_por_persona: '0', // 0 = sin límite de locales que puede representar una persona
 };
 
@@ -13,7 +12,6 @@ async function leerConfiguracion() {
   const guardados = Object.fromEntries(rows.map((r) => [r.clave, r.valor]));
   const c = { ...VALORES_POR_DEFECTO, ...guardados };
   return {
-    exigir_pin: c.exigir_pin !== 'no',
     max_locales_por_persona: Math.max(0, parseInt(c.max_locales_por_persona, 10) || 0),
   };
 }
@@ -30,7 +28,6 @@ async function verConfiguracion() {
 }
 
 async function cambiarConfiguracion({ cuerpo }) {
-  if (cuerpo.exigir_pin !== undefined) await guardar('exigir_pin', cuerpo.exigir_pin === false ? 'no' : 'si');
   if (cuerpo.max_locales_por_persona !== undefined) {
     const n = Number(cuerpo.max_locales_por_persona);
     if (!Number.isInteger(n) || n < 0 || n > 100) throw new ErrorApi(400, 'El máximo de locales por persona debe ser un número entre 0 y 100.');

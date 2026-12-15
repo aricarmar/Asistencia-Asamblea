@@ -132,10 +132,10 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
             children: [
               Text(
                 existe
-                    ? 'Logística entra escribiendo «logistica» en la casilla del número de local, y luego su contraseña. '
+                    ? 'Logística entra tocando «Logística» en la pantalla de inicio y escribiendo su contraseña. '
                         'Escribe una contraseña nueva solo si quieres cambiarla.'
-                    : 'Crea la cuenta para la persona de logística. Entrará escribiendo «logistica» en la casilla del '
-                        'número de local, y luego la contraseña.',
+                    : 'Crea la cuenta para la persona de logística. Entrará tocando «Logística» en la pantalla de inicio '
+                        'y escribiendo esta contraseña.',
               ),
               const SizedBox(height: 14),
               TextField(controller: nombre, decoration: const InputDecoration(labelText: 'Nombre de quien hace la logística')),
@@ -180,7 +180,7 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     if (ok && mounted) abrirEnlace(context, Api.i.informe('/api/admin/respaldo/importar'));
   }
 
-  /// Ajustes de seguridad: pedir PIN y máximo de locales por persona.
+  /// Ajustes: máximo de locales que una persona puede representar.
   Future<void> _configuracion() async {
     Map<String, dynamic> c;
     try {
@@ -190,7 +190,6 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
       return;
     }
     if (!mounted) return;
-    var exigirPin = c['exigir_pin'] != false;
     final maximo = TextEditingController(text: '${c['max_locales_por_persona'] ?? 0}');
     final guardar = await showDialog<bool>(
       context: context,
@@ -203,15 +202,6 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: exigirPin,
-                  onChanged: (v) => actualizar(() => exigirPin = v),
-                  title: const Text('Pedir el PIN del local al ingresar'),
-                  subtitle: const Text('Recomendado: así nadie puede entrar ni votar por un local ajeno. '
-                      'Imprime las tarjetas de PIN en Locales.'),
-                ),
-                const SizedBox(height: 12),
                 TextField(
                   controller: maximo,
                   keyboardType: TextInputType.number,
@@ -233,7 +223,6 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     if (guardar != true) return;
     try {
       await Api.i.put('/api/admin/configuracion', {
-        'exigir_pin': exigirPin,
         'max_locales_por_persona': int.tryParse(maximo.text.trim()) ?? 0,
       });
       if (mounted) mostrarMensaje(context, 'Configuración guardada.');

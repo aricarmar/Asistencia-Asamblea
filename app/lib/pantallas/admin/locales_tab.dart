@@ -108,25 +108,6 @@ class _LocalesPestanaState extends State<LocalesPestana> with RefrescoEnVivo<Loc
     }
   }
 
-  Future<void> _generarPines() async {
-    final ok = await confirmar(
-      context,
-      titulo: 'Generar PINs nuevos',
-      mensaje: 'Todos los locales reciben un PIN nuevo de 4 dígitos y los anteriores dejan de servir. '
-          'Hazlo antes de imprimir y entregar las tarjetas de PIN.',
-      accion: 'Generar',
-      peligrosa: true,
-    );
-    if (!ok) return;
-    try {
-      final r = await Api.i.post('/api/admin/locales/pines', {'todos': true});
-      if (mounted) mostrarMensaje(context, 'Se generaron ${r['actualizados']} PINs nuevos. Ahora imprime las tarjetas.');
-      _cargar();
-    } on ApiError catch (e) {
-      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
-    }
-  }
-
   Future<void> _borrarTodos() async {
     final ok = await confirmarEscribiendo(
       context,
@@ -178,18 +159,6 @@ class _LocalesPestanaState extends State<LocalesPestana> with RefrescoEnVivo<Loc
                         icon: const Icon(Icons.content_paste),
                         label: const Text('Pegar desde Excel'),
                       ),
-                      if (_locales.isNotEmpty && _buscar.isEmpty) ...[
-                        OutlinedButton.icon(
-                          onPressed: () => abrirEnlace(context, Api.i.informe('/api/admin/informes/pines')),
-                          icon: const Icon(Icons.print_outlined),
-                          label: const Text('Imprimir PINs'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _generarPines,
-                          icon: const Icon(Icons.pin_outlined),
-                          label: const Text('Generar PINs nuevos'),
-                        ),
-                      ],
                       if (sinLocales)
                         OutlinedButton.icon(
                           onPressed: _cargarEjemplo,
@@ -255,7 +224,6 @@ class _LocalesPestanaState extends State<LocalesPestana> with RefrescoEnVivo<Loc
                         title: Text(l.propietario.nombre),
                         subtitle: Text(
                           'C.C. ${l.propietario.cedula} · Coef. ${decimal(l.coeficiente)} %'
-                          '${l.pin != null ? ' · PIN ${l.pin}' : ''}'
                           '${l.apoderado != null ? '\nApoderado: ${l.apoderado!.nombre} (C.C. ${l.apoderado!.cedula})' : ''}',
                         ),
                         isThreeLine: l.apoderado != null,

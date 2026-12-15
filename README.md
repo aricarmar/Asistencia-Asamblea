@@ -15,22 +15,15 @@ Usa la misma tecnología del proyecto de parqueaderos:
 ## Cómo funciona
 
 **Propietario o apoderado**
-1. Abre la app y escribe solo el **número de su local**.
+1. Abre la app, toca **Propietario o apoderado** y escribe el **número de su local**.
 2. Ve su local, su coeficiente y el propietario (con la cédula parcialmente oculta).
 3. Elige **«Soy el propietario»** o **«Soy el apoderado»**. El apoderado escribe sus **nombres**, **apellidos** y **cédula**.
 4. Si la asamblea está abierta, **su asistencia queda registrada al ingresar** y el quórum sube en todas las pantallas.
 5. Tiene dos pestañas: **Mi asistencia** (su estado, el quórum y los datos de **su** local) y **Votación**.
    Cada propietario o apoderado **solo ve la información de su propio local**.
 
-**Seguridad: PIN por local**
-- Cada local tiene un **PIN de 4 dígitos** que se genera solo. Sandra lo entrega con la convocatoria:
-  *Locales → Imprimir PINs* (tarjetas para recortar). *Generar PINs nuevos* invalida los anteriores.
-- Al ingresar se pide número de local + PIN. Con 5 intentos fallidos, ese local se bloquea 5 minutos.
-- Si alguien pierde el PIN, Sandra o logística lo ven en *Consultar*, y Sandra puede generar otro en *Editar local*.
-- Se puede apagar en el menú de Sandra → *Configuración*.
-
 **Varios locales por persona**
-- Quien representa varios locales entra con uno y toca **«Agregar otro local»** (número + PIN de cada uno).
+- Quien representa varios locales entra con uno y toca **«Agregar otro local»** (escribe el número de cada uno).
 - Vota **una sola vez** por todos y su voto suma los coeficientes.
 - En *Configuración* Sandra puede poner un **máximo de locales por persona con poder** (0 = sin límite).
 
@@ -53,15 +46,15 @@ Usa la misma tecnología del proyecto de parqueaderos:
 5. Las votaciones salen en el **acta** y en el **Excel de votaciones**.
 
 **Administradora: Sandra Libey Martinez Real** (usuario `admin`)
-Hay **una sola casilla de ingreso** para todos: Sandra escribe `admin` (y logística `logistica`) donde va el número de local,
-y la app le pide la contraseña.
+La pantalla de inicio tiene **tres botones**: *Propietario o apoderado* (escribe el número de su local),
+*Administradora* y *Logística* (cada una escribe solo su contraseña).
 - **Quórum:** porcentaje de coeficiente presente, locales presentes, propietarios, apoderados y últimos en llegar.
 - **Consultar:** escribe un número de local y ve propietario y apoderado con cédula completa; puede registrar la asistencia o editar el local.
 - **Asistencia:** lista de asistentes, registro manual, quitar registros, **descargar Excel** y **acta para imprimir o guardar como PDF**.
 - **Locales:** crear, editar, quitar y **pegar la lista completa desde Excel** (usa `plantillas/plantilla-locales.xlsx`, que ya trae los locales 1 al 51).
 - **Asambleas:** crear, abrir y cerrar. Solo puede haber una abierta a la vez.
 
-**Logística** (escribe `logistica` en la casilla del número de local; la cuenta la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia y Votaciones.
+**Logística** (toca *Logística* en la pantalla de inicio; la cuenta la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia y Votaciones.
 
 Hay quórum cuando el coeficiente presente supera el 50 %.
 

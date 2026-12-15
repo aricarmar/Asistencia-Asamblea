@@ -6,7 +6,7 @@ import '../tema.dart';
 import 'admin/inicio_admin.dart';
 
 class IngresoAdminPantalla extends StatefulWidget {
-  /// Usuario escrito en la casilla del número de local (admin o logistica).
+  /// Usuario según el botón elegido en la pantalla de inicio (admin o logistica).
   final String? usuario;
   final String? rol;
   const IngresoAdminPantalla({super.key, this.usuario, this.rol});
@@ -94,6 +94,14 @@ class _IngresoAdminPantallaState extends State<IngresoAdminPantalla> {
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.white70),
                           ),
+                          if (_esLogistica) ...[
+                            const SizedBox(height: 8),
+                            const Text(
+                              'La contraseña de logística la crea la administradora en su menú → Usuario de logística.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white70, fontSize: 12.5),
+                            ),
+                          ],
                           const SizedBox(height: 24),
                           if (!_conUsuario) ...[
                             _etiqueta('USUARIO'),
