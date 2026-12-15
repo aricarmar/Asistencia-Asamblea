@@ -82,7 +82,7 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
     final ok = await confirmar(
       context,
       titulo: 'Abrir votación',
-      mensaje: 'La pregunta ${p.numero} aparecerá de inmediato en el celular de todos los asistentes para que voten.',
+      mensaje: 'La ${p.etiqueta.toLowerCase()} aparecerá de inmediato en el celular de todos los asistentes para que voten.',
       accion: 'Abrir votación',
     );
     if (ok) await _accion(() => Api.i.post('/api/gestion/preguntas/${p.id}/abrir'), 'Votación abierta. Ya la ven todos.');
@@ -108,7 +108,7 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
     if (votos == 0) {
       final ok = await confirmar(
         context,
-        titulo: 'Borrar pregunta ${p.numero}',
+        titulo: 'Borrar ${p.etiqueta.toLowerCase()}',
         mensaje: '¿Borrar «${p.texto}»?',
         accion: 'Borrar',
         peligrosa: true,
@@ -118,7 +118,7 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
     }
     final ok = await confirmarEscribiendo(
       context,
-      titulo: 'Borrar pregunta ${p.numero}',
+      titulo: 'Borrar ${p.etiqueta.toLowerCase()}',
       mensaje: 'Esta pregunta tiene $votos votos. Si la borras, se pierden los votos y no saldrá en el acta.',
     );
     if (ok) await _accion(() => Api.i.delete('/api/gestion/preguntas/${p.id}?forzar=si'), 'Pregunta borrada.');
@@ -138,9 +138,66 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
   Future<void> _masTiempo(Pregunta p) =>
       _accion(() => Api.i.post('/api/gestion/preguntas/${p.id}/tiempo', {'segundos': 60}), 'Se agregó 1 minuto.');
 
-  Future<void> _votoManual(Pregunta p) async {
-    final ok = await showDialog<bool>(context: context, builder: (_) => _DialogoVotoManual(pregunta: p));
+  Future<void> _votoManual(Pregunta p, {String? numero}) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => _DialogoVotoManual(pregunta: p, numero: numero));
     if (ok == true) _cargar();
+  }
+
+  /// Locales presentes que todavía no han votado: para avisarles o registrarles el voto manual.
+  Future<void> _faltan(Pregunta p) async {
+    Map<String, dynamic> r;
+    try {
+      r = await Api.i.get('/api/gestion/preguntas/${p.id}/faltan');
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+      return;
+    }
+    if (!mounted) return;
+    final faltan = (r['faltan'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final numero = await showDialog<String>(
+      context: context,
+      builder: (contexto) => AlertDialog(
+        icon: const Icon(Icons.how_to_vote_outlined, size: 32),
+        title: Text(faltan.isEmpty ? '¡Ya votaron todos!' : 'Faltan por votar: ${faltan.length}'),
+        content: SizedBox(
+          width: 480,
+          child: faltan.isEmpty
+              ? const Text('Todos los locales presentes ya votaron esta pregunta.')
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Suman ${decimal((r['coeficiente'] as num?)?.toDouble() ?? 0)} % del coeficiente. '
+                        'Avísales o, si no tienen celular, regístrales el voto.'),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final f in faltan)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(child: Text('${f['numero']}', style: const TextStyle(fontSize: 12))),
+                              title: Text('${f['nombre'] ?? ''}'),
+                              subtitle: Text(
+                                '${f['tipo'] == 'apoderado' ? 'Apoderado' : 'Propietario'} · '
+                                'Coef. ${decimal((f['coeficiente'] as num?)?.toDouble() ?? 0)} %',
+                              ),
+                              trailing: TextButton(
+                                onPressed: () => Navigator.pop(contexto, '${f['numero']}'),
+                                child: const Text('Registrar voto'),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(contexto), child: const Text('Cerrar'))],
+      ),
+    );
+    if (numero != null && mounted) await _votoManual(p, numero: numero);
   }
 
   Future<void> _verVotos(Pregunta p) async {
@@ -270,7 +327,7 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
                     const Icon(Icons.circle, color: Colors.white, size: 12),
                     const SizedBox(width: 8),
                     Text(
-                      'EN VIVO · Pregunta ${p.numero}${p.horaApertura != null ? ' · desde las ${p.horaApertura}' : ''}',
+                      'EN VIVO · ${p.etiqueta}${p.horaApertura != null ? ' · desde las ${p.horaApertura}' : ''}',
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
                     ),
                   ],
@@ -316,6 +373,13 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
                       label: const Text('Cerrar votación'),
                     ),
                     OutlinedButton.icon(
+                      onPressed: () => _faltan(p),
+                      icon: const Icon(Icons.pending_actions),
+                      label: Text(r == null
+                          ? 'Faltan por votar'
+                          : 'Faltan por votar (${(r.presentesLocales - r.votaronLocales).clamp(0, 9999)})'),
+                    ),
+                    OutlinedButton.icon(
                       onPressed: () => _votoManual(p),
                       icon: const Icon(Icons.edit_note),
                       label: const Text('Voto manual'),
@@ -347,7 +411,10 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
             Row(
               children: [
                 Expanded(
-                  child: Text('Pregunta ${p.numero}', style: TextStyle(color: colores.primary, fontWeight: FontWeight.w800)),
+                  child: Text(
+                    p.practica ? 'PRÁCTICA (no cuenta)' : p.etiqueta,
+                    style: TextStyle(color: p.practica ? ambar : colores.primary, fontWeight: FontWeight.w800),
+                  ),
                 ),
                 Chip(
                   label: Text(p.cerrada ? 'Cerrada${p.horaCierre != null ? ' ${p.horaCierre}' : ''}' : 'Sin abrir'),
@@ -435,6 +502,9 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
 
   /// Cuántas personas se eligen (solo en elecciones).
   late int _cupos;
+
+  /// Votación de práctica (no cuenta). Solo se elige al crearla.
+  late bool _practica;
   bool _guardando = false;
   String? _error;
 
@@ -447,6 +517,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
     _opciones = List<String>.from(widget.pregunta?.opciones ?? _opcionesPorDefecto);
     _mayoria = widget.pregunta?.mayoria ?? 'simple';
     _cupos = widget.pregunta?.cupos ?? 1;
+    _practica = widget.pregunta?.practica ?? false;
     final d = widget.pregunta?.duracionSegundos ?? 0;
     _tiempo = _tiempos.contains(d) ? d : 0;
   }
@@ -498,6 +569,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
         'texto': _texto.text.trim(),
         'opciones': _opciones,
         'mayoria': _mayoria,
+        if (!_editando) 'practica': _practica,
         'cupos': _mayoria == 'eleccion' ? _cupos : 1,
         'duracion_segundos': _tiempo == 0 ? null : _tiempo,
       };
@@ -525,7 +597,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
     final colores = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(_editando ? 'Editar pregunta ${widget.pregunta!.numero}' : 'Nueva pregunta'),
+        title: Text(_editando ? 'Editar ${widget.pregunta!.etiqueta.toLowerCase()}' : 'Nueva pregunta'),
         actions: const [BotonTema()],
       ),
       body: SafeArea(
@@ -537,6 +609,23 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (!_editando) ...[
+                    Card(
+                      child: SwitchListTile(
+                        value: _practica,
+                        onChanged: (v) => setState(() {
+                          _practica = v;
+                          if (v && _texto.text.trim().isEmpty) {
+                            _texto.text = '¿Están listos para empezar la asamblea? (votación de práctica)';
+                          }
+                        }),
+                        secondary: const Icon(Icons.school_outlined),
+                        title: const Text('Votación de práctica', style: TextStyle(fontWeight: FontWeight.w800)),
+                        subtitle: const Text('Para que todos aprendan a votar. No cuenta y no sale en el acta ni en el Excel.'),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
                   Text('Pregunta', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 8),
                   TextField(
@@ -708,14 +797,15 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
 /// Logística registra el voto de alguien que no tiene celular.
 class _DialogoVotoManual extends StatefulWidget {
   final Pregunta pregunta;
-  const _DialogoVotoManual({required this.pregunta});
+  final String? numero;
+  const _DialogoVotoManual({required this.pregunta, this.numero});
 
   @override
   State<_DialogoVotoManual> createState() => _DialogoVotoManualState();
 }
 
 class _DialogoVotoManualState extends State<_DialogoVotoManual> {
-  final _numero = TextEditingController();
+  late final _numero = TextEditingController(text: widget.numero ?? '');
   int? _opcion;
 
   /// Elección de varios cargos: candidatos marcados.
@@ -773,7 +863,7 @@ class _DialogoVotoManualState extends State<_DialogoVotoManual> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Pregunta ${p.numero}: ${p.texto}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text('${p.etiqueta}: ${p.texto}', style: const TextStyle(fontWeight: FontWeight.w700)),
               const SizedBox(height: 14),
               TextField(
                 controller: _numero,
@@ -896,7 +986,7 @@ class _VotosPantallaState extends State<VotosPantalla> with RefrescoEnVivo<Votos
     final colores = Theme.of(context).colorScheme;
     String origen(dynamic r) => r == 'asistente' ? 'App' : (r == 'logistica' ? 'Logística' : 'Administradora');
     return Scaffold(
-      appBar: AppBar(title: Text('Votos · Pregunta ${p.numero}'), actions: const [BotonTema()]),
+      appBar: AppBar(title: Text('Votos · ${p.etiqueta}'), actions: const [BotonTema()]),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

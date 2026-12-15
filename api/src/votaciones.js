@@ -19,7 +19,7 @@ const MAYORIAS = {
   eleccion: 'Elección: gana la opción con más coeficiente',
 };
 
-const CAMPOS_PREGUNTA = `p.id, p.asamblea_id, p.numero, p.texto, p.opciones, p.estado, p.mayoria, p.duracion_segundos, p.cupos,
+const CAMPOS_PREGUNTA = `p.id, p.asamblea_id, p.numero, p.texto, p.opciones, p.estado, p.mayoria, p.duracion_segundos, p.cupos, p.practica,
   p.presentes_locales, p.presentes_coeficiente::float8 AS presentes_coeficiente,
   CASE WHEN p.estado = 'abierta' AND p.cierra_en IS NOT NULL
        THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM (p.cierra_en - now()))))::int END AS segundos_restantes,
@@ -215,6 +215,7 @@ async function presentarPregunta(p, conResultados, bd) {
     mayoria: p.mayoria || 'simple',
     regla: reglaDe(p.mayoria || 'simple', p.cupos || 1),
     cupos: p.cupos || 1,
+    practica: Boolean(p.practica),
     duracion_segundos: p.duracion_segundos,
     segundos_restantes: p.segundos_restantes,
     hora_apertura: p.hora_apertura,
@@ -364,10 +365,13 @@ async function crearPregunta({ cuerpo }) {
     if (otra.rows[0]) throw new ErrorApi(409, `Ya está abierta la pregunta ${otra.rows[0].numero}. Ciérrala primero.`);
   }
   const { rows } = await consulta(
-    `INSERT INTO preguntas (asamblea_id, numero, texto, opciones, mayoria, duracion_segundos, cupos)
-     VALUES ($1, (SELECT COALESCE(MAX(numero), 0) + 1 FROM preguntas WHERE asamblea_id = $1), $2, $3::jsonb, $4, $5, $6)
+    `INSERT INTO preguntas (asamblea_id, numero, texto, opciones, mayoria, duracion_segundos, cupos, practica)
+     VALUES ($1,
+       CASE WHEN $7 THEN (SELECT LEAST(0, COALESCE(MIN(numero), 0)) - 1 FROM preguntas WHERE asamblea_id = $1)
+            ELSE (SELECT COALESCE(MAX(numero), 0) + 1 FROM preguntas WHERE asamblea_id = $1 AND NOT practica) END,
+       $2, $3::jsonb, $4, $5, $6, $7)
      RETURNING id`,
-    [asamblea.id, texto, JSON.stringify(opciones), mayoria, duracion, cupos]
+    [asamblea.id, texto, JSON.stringify(opciones), mayoria, duracion, cupos, cuerpo.practica === true]
   );
   const p = await buscarPregunta(rows[0].id);
   // Si se pide, se abre de una vez.
@@ -468,6 +472,24 @@ async function borrarPregunta({ parametros, consultaUrl }) {
   return { ok: true, votos_borrados: rows[0].votos };
 }
 
+// Locales presentes que todavía no han votado esta pregunta (para avisarles o registrarles el voto manual).
+async function faltanPorVotar({ parametros }) {
+  const p = await buscarPregunta(parametros.id);
+  const { rows } = await consulta(
+    `SELECT l.numero, a.tipo, a.asistente_nombre AS nombre, a.coeficiente::float8 AS coeficiente
+     FROM asistencias a JOIN locales l ON l.id = a.local_id
+     WHERE a.asamblea_id = $1 AND a.hora_salida IS NULL
+       AND NOT EXISTS (SELECT 1 FROM votos v WHERE v.pregunta_id = $2 AND v.local_id = a.local_id)
+     ORDER BY length(l.numero), l.numero`,
+    [p.asamblea_id, p.id]
+  );
+  return {
+    pregunta_id: p.id,
+    faltan: rows,
+    coeficiente: redondear(rows.reduce((s, r) => s + r.coeficiente, 0)),
+  };
+}
+
 async function listarVotos({ parametros }) {
   const p = await buscarPregunta(parametros.id);
   const { rows } = await consulta(
@@ -535,7 +557,11 @@ async function borrarVoto({ parametros }) {
 async function datosVotaciones(asambleaId) {
   const asamblea = await asambleaElegida(asambleaId);
   if (!asamblea) throw new ErrorApi(404, 'Todavía no hay asambleas.');
-  const { rows } = await consulta(`SELECT ${CAMPOS_PREGUNTA} FROM preguntas p WHERE p.asamblea_id = $1 ORDER BY p.numero`, [asamblea.id]);
+  // Las votaciones de práctica no cuentan: no salen en el acta ni en el Excel.
+  const { rows } = await consulta(
+    `SELECT ${CAMPOS_PREGUNTA} FROM preguntas p WHERE p.asamblea_id = $1 AND NOT p.practica ORDER BY p.numero`,
+    [asamblea.id]
+  );
   const preguntas = [];
   for (const p of rows) preguntas.push(await presentarPregunta(p, true));
   return { asamblea, preguntas };
@@ -640,6 +666,7 @@ const rutasVotacion = [
   ['GET', '/api/gestion/proyeccion', proyeccion, 'gestion'],
   ['DELETE', '/api/gestion/preguntas/:id', borrarPregunta, 'gestion'],
   ['GET', '/api/gestion/preguntas/:id/votos', listarVotos, 'gestion'],
+  ['GET', '/api/gestion/preguntas/:id/faltan', faltanPorVotar, 'gestion'],
   ['POST', '/api/gestion/preguntas/:id/votos', votoManual, 'gestion'],
   ['DELETE', '/api/gestion/votos/:id', borrarVoto, 'gestion'],
   ['GET', '/api/gestion/informes/votaciones.csv', exportarVotacionesCsv, 'gestion'],

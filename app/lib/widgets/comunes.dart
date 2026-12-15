@@ -900,3 +900,74 @@ class TarjetaOrdenDia extends StatelessWidget {
     );
   }
 }
+
+/// Campo de contraseña: título arriba, candado, botón de ojo para ver lo escrito y ayuda debajo.
+class CampoClave extends StatefulWidget {
+  final TextEditingController controller;
+  final String titulo;
+  final String? pista;
+  final String? ayuda;
+  final bool autofocus;
+  final bool verAlInicio;
+  final TextInputAction? accion;
+  final ValueChanged<String>? alEnviar;
+  final ValueChanged<String>? alCambiar;
+
+  const CampoClave({
+    super.key,
+    required this.controller,
+    required this.titulo,
+    this.pista,
+    this.ayuda,
+    this.autofocus = false,
+    this.verAlInicio = false,
+    this.accion,
+    this.alEnviar,
+    this.alCambiar,
+  });
+
+  @override
+  State<CampoClave> createState() => _CampoClaveState();
+}
+
+class _CampoClaveState extends State<CampoClave> {
+  late bool _ver = widget.verAlInicio;
+
+  @override
+  Widget build(BuildContext context) {
+    final colores = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 6, bottom: 6),
+          child: Text(widget.titulo, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+        ),
+        TextField(
+          controller: widget.controller,
+          autofocus: widget.autofocus,
+          obscureText: !_ver,
+          autocorrect: false,
+          enableSuggestions: false,
+          textInputAction: widget.accion,
+          onSubmitted: widget.alEnviar,
+          onChanged: widget.alCambiar,
+          decoration: InputDecoration(
+            hintText: widget.pista ?? 'Escribe la contraseña',
+            prefixIcon: const Icon(Icons.lock_outline),
+            suffixIcon: IconButton(
+              tooltip: _ver ? 'Ocultar' : 'Ver lo que escribí',
+              icon: Icon(_ver ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+              onPressed: () => setState(() => _ver = !_ver),
+            ),
+          ),
+        ),
+        if (widget.ayuda != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 14, top: 6),
+            child: Text(widget.ayuda!, style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5)),
+          ),
+      ],
+    );
+  }
+}

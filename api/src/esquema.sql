@@ -140,3 +140,15 @@ CREATE TABLE IF NOT EXISTS intervenciones (
 );
 CREATE INDEX IF NOT EXISTS intervenciones_asamblea ON intervenciones (asamblea_id);
 CREATE UNIQUE INDEX IF NOT EXISTS intervenciones_una_hablando ON intervenciones (asamblea_id) WHERE estado = 'hablando';
+
+-- Revisión del poder escrito de cada apoderado (la marca logística).
+ALTER TABLE asistencias ADD COLUMN IF NOT EXISTS poder_revisado BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE asistencias ADD COLUMN IF NOT EXISTS poder_revisado_por VARCHAR(20);
+ALTER TABLE asistencias ADD COLUMN IF NOT EXISTS poder_revisado_en TIMESTAMPTZ;
+
+-- Votación de práctica: no cuenta y no sale en el acta (se numeran con números negativos).
+ALTER TABLE preguntas ADD COLUMN IF NOT EXISTS practica BOOLEAN NOT NULL DEFAULT false;
+
+-- Datos de la convocatoria impresa.
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS convocatoria_hora VARCHAR(60);
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS convocatoria_lugar VARCHAR(200);

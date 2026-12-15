@@ -300,7 +300,7 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
                 child: const Text('VOTACIÓN ABIERTA', style: TextStyle(color: _blanco, fontWeight: FontWeight.w900)),
               ),
               const SizedBox(width: 12),
-              Text('Pregunta ${p.numero}', style: const TextStyle(color: _suave, fontSize: 18, fontWeight: FontWeight.w700)),
+              Text(p.etiqueta, style: const TextStyle(color: _suave, fontSize: 18, fontWeight: FontWeight.w700)),
               const Spacer(),
               if (p.segundosRestantes != null)
                 Container(
@@ -360,7 +360,7 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Resultado · Pregunta ${p.numero}', style: const TextStyle(color: _suave, fontSize: 18, fontWeight: FontWeight.w700)),
+          Text('Resultado · ${p.etiqueta}', style: const TextStyle(color: _suave, fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           Text(p.texto, style: const TextStyle(color: _blanco, fontSize: 32, fontWeight: FontWeight.w900, height: 1.15)),
           const SizedBox(height: 16),

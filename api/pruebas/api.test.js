@@ -1015,6 +1015,105 @@ test('«Me retiro»: baja el quórum, no puede votar, el resultado cerrado no ca
   assert.equal((await pedir('DELETE', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 409);
 });
 
+test('quién falta por votar: lista los presentes sin voto y se actualiza al votar', async () => {
+  const creada = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Aprueba los estados financieros?', abrir: true },
+  });
+  const id = creada.datos.pregunta.id;
+  assert.equal((await pedir('GET', `/api/gestion/preguntas/${id}/faltan`, { token: tokenVarios })).estado, 403);
+  const antes = await pedir('GET', `/api/gestion/preguntas/${id}/faltan`, { token: tokenLogistica });
+  assert.equal(antes.estado, 200);
+  const q = (await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos;
+  assert.equal(antes.datos.faltan.length, q.locales_presentes);
+  assert.ok(antes.datos.faltan.some((f) => f.numero === '9'));
+  assert.ok(Math.abs(antes.datos.coeficiente - q.coeficiente_presente) < 1e-6);
+  await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: id, opcion: 0 } });
+  const despues = await pedir('GET', `/api/gestion/preguntas/${id}/faltan`, { token: tokenLogistica });
+  assert.equal(despues.datos.faltan.length, antes.datos.faltan.length - 2);
+  assert.ok(!despues.datos.faltan.some((f) => f.numero === '9' || f.numero === '10'));
+  await pedir('POST', `/api/gestion/preguntas/${id}/cerrar`, { token: tokenLogistica });
+});
+
+test('votación de práctica: no cuenta en la numeración, ni en el acta ni en el Excel', async () => {
+  const antes = (await pedir('GET', '/api/gestion/preguntas', { token: tokenLogistica })).datos.preguntas;
+  const mayor = Math.max(...antes.map((p) => p.numero));
+  const practica = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Le gusta el café? (práctica)', practica: true, abrir: true },
+  });
+  assert.equal(practica.estado, 200, JSON.stringify(practica.datos));
+  assert.equal(practica.datos.pregunta.practica, true);
+  assert.ok(practica.datos.pregunta.numero < 0);
+  const actual = (await pedir('GET', '/api/votacion/actual', { token: tokenVarios })).datos;
+  assert.equal(actual.pregunta.practica, true);
+  assert.equal((await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: practica.datos.pregunta.id, opcion: 0 } })).estado, 200);
+  await pedir('POST', `/api/gestion/preguntas/${practica.datos.pregunta.id}/cerrar`, { token: tokenLogistica });
+  const otra = await pedir('POST', '/api/gestion/preguntas', { token: tokenLogistica, cuerpo: { texto: 'Otra de práctica', practica: true } });
+  assert.equal(otra.datos.pregunta.numero, practica.datos.pregunta.numero - 1);
+  await pedir('DELETE', `/api/gestion/preguntas/${otra.datos.pregunta.id}`, { token: tokenLogistica });
+  const real = await pedir('POST', '/api/gestion/preguntas', { token: tokenLogistica, cuerpo: { texto: 'Pregunta de verdad' } });
+  assert.equal(real.datos.pregunta.numero, mayor + 1);
+  assert.equal(real.datos.pregunta.practica, false);
+  await pedir('DELETE', `/api/gestion/preguntas/${real.datos.pregunta.id}`, { token: tokenLogistica });
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(!acta.includes('Le gusta el café'));
+  const csv = await (await fetch(`${base}/api/gestion/informes/votaciones.csv?token=${tokenAdmin}`)).text();
+  assert.ok(!csv.includes('Le gusta el café'));
+});
+
+test('revisar poderes: solo apoderados, se puede desmarcar, sale en acta y Excel; cambiar el apoderado lo reinicia', async () => {
+  const lista = (await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).datos.asistencias;
+  const apoderado = lista.find((a) => a.tipo === 'apoderado' && !a.salida);
+  const propietario = lista.find((a) => a.tipo === 'propietario');
+  assert.ok(apoderado, 'debe haber un apoderado');
+  assert.equal(apoderado.poder_revisado, false);
+  assert.equal(propietario.poder_revisado, null);
+  assert.equal((await pedir('PUT', `/api/admin/asistencias/${propietario.id}/poder`, { token: tokenLogistica, cuerpo: { revisado: true } })).estado, 400);
+  assert.equal((await pedir('PUT', `/api/admin/asistencias/${apoderado.id}/poder`, { token: tokenVarios, cuerpo: { revisado: true } })).estado, 403);
+  const ok = await pedir('PUT', `/api/admin/asistencias/${apoderado.id}/poder`, { token: tokenLogistica, cuerpo: { revisado: true } });
+  assert.equal(ok.estado, 200);
+  let mismo = (await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).datos.asistencias.find((a) => a.id === apoderado.id);
+  assert.equal(mismo.poder_revisado, true);
+  assert.match(mismo.poder_revisado_hora, /[ap]\. m\.$/);
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('✓ Revisado') && acta.includes('Poderes revisados'));
+  const csv = await (await fetch(`${base}/api/admin/informes/asistencia.csv?token=${tokenAdmin}`)).text();
+  assert.ok(csv.includes('Poder revisado'));
+  await pedir('PUT', `/api/admin/asistencias/${apoderado.id}/poder`, { token: tokenLogistica, cuerpo: { revisado: false } });
+  mismo = (await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).datos.asistencias.find((a) => a.id === apoderado.id);
+  assert.equal(mismo.poder_revisado, false);
+  // Si cambian el apoderado, hay que revisar el poder de nuevo
+  await pedir('PUT', `/api/admin/asistencias/${apoderado.id}/poder`, { token: tokenLogistica, cuerpo: { revisado: true } });
+  const cambio = await pedir('POST', '/api/admin/asistencias', {
+    token: tokenLogistica,
+    cuerpo: { numero: apoderado.numero, tipo: 'apoderado', nombre: 'Otra Persona', cedula: '99887766', reemplazar: true },
+  });
+  assert.equal(cambio.estado, 200, JSON.stringify(cambio.datos));
+  assert.equal(cambio.datos.asistencia.poder_revisado, false);
+});
+
+test('convocatoria para imprimir: fecha larga, hora, lugar, orden del día, QR y modelo de poder', async () => {
+  const q = await pedir('GET', '/api/quorum', { token: tokenAdmin });
+  const id = q.datos.asamblea.id;
+  assert.equal((await pedir('PUT', `/api/admin/asambleas/${id}/convocatoria`, { token: tokenLogistica, cuerpo: { hora: '7:00 p. m.' } })).estado, 403);
+  const g = await pedir('PUT', `/api/admin/asambleas/${id}/convocatoria`, {
+    token: tokenAdmin, cuerpo: { hora: '7:00 p. m.', lugar: 'Plazoleta de comidas' },
+  });
+  assert.equal(g.estado, 200);
+  assert.equal(g.datos.asamblea.convocatoria_lugar, 'Plazoleta de comidas');
+  const enlace = 'https://aricarmar.github.io/Asistencia-Asamblea/';
+  const r = await fetch(`${base}/api/admin/informes/convocatoria?token=${tokenAdmin}&enlace=${encodeURIComponent(enlace)}`);
+  assert.equal(r.status, 200);
+  const html = await r.text();
+  assert.ok(html.includes('CONVOCATORIA') && html.includes('Plazoleta de comidas') && html.includes('7:00 p. m.'));
+  assert.ok(html.includes('Modelo de poder') && html.includes('qrcode.min.js') && html.includes(enlace));
+  assert.ok(html.includes('data:image/png;base64,'));
+  assert.match(html, /(lunes|martes|miércoles|jueves|viernes|sábado|domingo) \d+ de [a-z]+ de \d{4}/);
+  const malo = await (await fetch(`${base}/api/admin/informes/convocatoria?token=${tokenAdmin}&enlace=${encodeURIComponent('javascript:alert(1)')}`)).text();
+  assert.ok(!malo.includes('javascript:alert') && !malo.includes('qrcode.min.js'));
+  const { fechaLarga } = require('../src/convocatoria');
+  assert.equal(fechaLarga('2026-12-20'), 'domingo 20 de diciembre de 2026');
+});
+
 test('el respaldo incluye intervenciones, retiros y elecciones', async () => {
   const r = await fetch(`${base}/api/admin/respaldo?token=${tokenAdmin}`);
   assert.equal(r.status, 200);

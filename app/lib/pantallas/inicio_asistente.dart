@@ -8,6 +8,7 @@ import '../servicios/tiempo_real.dart';
 import '../tema.dart';
 import '../util.dart';
 import '../widgets/comunes.dart';
+import '../servicios/alerta.dart';
 import 'palabra.dart';
 import 'salir.dart';
 import 'votacion.dart';
@@ -47,6 +48,7 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
       if (!mounted || mia == null || mia.posicion != 0 || mia.id == _ultimoTurnoAvisado) return;
       _ultimoTurnoAvisado = mia.id;
       setState(() => _pestana = 2);
+      controladorAvisos.avisar();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(
@@ -71,10 +73,11 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
       if (!mounted || p == null || actual.miVoto != null || p.id == _ultimaPreguntaAvisada) return;
       _ultimaPreguntaAvisada = p.id;
       setState(() => _pestana = 1);
+      controladorAvisos.avisar();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-          content: Text('¡Nueva votación! Pregunta ${p.numero}: ${p.texto}'),
+          content: Text('¡Nueva votación! ${p.etiqueta}: ${p.texto}'),
           duration: const Duration(seconds: 5),
         ));
     } catch (_) {}
@@ -86,6 +89,7 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
       appBar: AppBar(
         title: Text(_titulos[_pestana]),
         actions: [
+          const BotonAvisos(),
           const BotonTema(),
           IconButton(
             tooltip: 'Cerrar sesión',

@@ -10,12 +10,15 @@ const CONSULTAS = {
   locales: `SELECT id, numero, coeficiente::text AS coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre,
               apoderado_cedula, apoderado_registrado_por, activo, actualizado_en FROM locales ORDER BY id`,
   asambleas: `SELECT id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado, abierta_en, cerrada_en, creado_en,
-              orden_dia, punto_actual, presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula
+              orden_dia, punto_actual, presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula,
+              convocatoria_hora, convocatoria_lugar
               FROM asambleas ORDER BY id`,
   asistencias: `SELECT id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente::text AS coeficiente,
-              registrado_por, hora_ingreso, hora_salida, salida_por FROM asistencias ORDER BY id`,
+              registrado_por, hora_ingreso, hora_salida, salida_por, poder_revisado, poder_revisado_por, poder_revisado_en
+              FROM asistencias ORDER BY id`,
   preguntas: `SELECT id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
-              mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente::text AS presentes_coeficiente
+              mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente::text AS presentes_coeficiente,
+              practica
               FROM preguntas ORDER BY id`,
   votos: `SELECT id, pregunta_id, local_id, opcion, coeficiente::text AS coeficiente, tipo, votante_nombre, votante_cedula,
               registrado_por, hora, seleccion FROM votos ORDER BY id`,
@@ -79,31 +82,33 @@ async function importar({ cuerpo }) {
     for (const a of t.asambleas) {
       await bd.query(
         `INSERT INTO asambleas (id, nombre, fecha, estado, abierta_en, cerrada_en, creado_en, orden_dia, punto_actual,
-           presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula)
-         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()), $8, $9, $10, $11, $12, $13)`,
+           presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula, convocatoria_hora, convocatoria_lugar)
+         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()), $8, $9, $10, $11, $12, $13,
+           $14, $15)`,
         [a.id, a.nombre, a.fecha, a.estado, a.abierta_en, a.cerrada_en, a.creado_en, a.orden_dia || '',
           a.punto_actual === undefined ? null : a.punto_actual, a.presidente_nombre || null, a.presidente_cedula || null,
-          a.secretario_nombre || null, a.secretario_cedula || null]
+          a.secretario_nombre || null, a.secretario_cedula || null, a.convocatoria_hora || null, a.convocatoria_lugar || null]
       );
     }
     for (const a of t.asistencias) {
       await bd.query(
         `INSERT INTO asistencias (id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente, registrado_por,
-           hora_ingreso, hora_salida, salida_por)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz, $11)`,
+           hora_ingreso, hora_salida, salida_por, poder_revisado, poder_revisado_por, poder_revisado_en)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz, $11, $12, $13, $14::timestamptz)`,
         [a.id, a.asamblea_id, a.local_id, a.tipo, a.asistente_nombre, a.asistente_cedula, a.coeficiente, a.registrado_por,
-          a.hora_ingreso, a.hora_salida || null, a.salida_por || null]
+          a.hora_ingreso, a.hora_salida || null, a.salida_por || null, a.poder_revisado === true,
+          a.poder_revisado_por || null, a.poder_revisado_en || null]
       );
     }
     for (const p of t.preguntas) {
       await bd.query(
         `INSERT INTO preguntas (id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
-           mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente)
+           mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente, practica)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz, $8::timestamptz, COALESCE($9::timestamptz, now()),
-           $10, $11, $12::timestamptz, $13, $14, $15)`,
+           $10, $11, $12::timestamptz, $13, $14, $15, $16)`,
         [p.id, p.asamblea_id, p.numero, p.texto, JSON.stringify(p.opciones), p.estado, p.abierta_en, p.cerrada_en, p.creado_en,
           p.mayoria || 'simple', p.duracion_segundos ?? null, p.cierra_en ?? null, p.cupos || 1,
-          p.presentes_locales ?? null, p.presentes_coeficiente ?? null]
+          p.presentes_locales ?? null, p.presentes_coeficiente ?? null, p.practica === true]
       );
     }
     for (const v of t.votos) {

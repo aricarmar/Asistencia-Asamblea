@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  audioplayers: ^6.1.0
   http: ^1.2.2
   qr_flutter: ^4.1.0
   shared_preferences: ^2.3.2
@@ -26,6 +27,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/logo.png
+    - assets/sonidos/aviso.wav
   # Fuente incluida en la app para que se vea igual sin internet.
   fonts:
     - family: Inter

@@ -6,6 +6,7 @@ import 'pantallas/inicio_asistente.dart';
 import 'pantallas/ingreso.dart';
 import 'servicios/api.dart';
 import 'servicios/tiempo_real.dart';
+import 'servicios/alerta.dart';
 import 'tema.dart';
 
 final GlobalKey<NavigatorState> navegador = GlobalKey<NavigatorState>();
@@ -15,6 +16,7 @@ Future<void> main() async {
   await Api.i.cargar();
   await controladorTema.cargar();
   await controladorLetra.cargar();
+  await controladorAvisos.cargar();
   Api.i.alVencerSesion = () async {
     await Api.i.cerrarSesion();
     TiempoReal.i.detener();

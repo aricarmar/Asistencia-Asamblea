@@ -6,8 +6,10 @@ import '../../tema.dart';
 import '../../util.dart';
 import '../consulta_local.dart';
 import '../salir.dart';
+import '../../widgets/comunes.dart';
 import 'asambleas_tab.dart';
 import 'asistencia_tab.dart';
+import 'claves.dart';
 import 'compartir.dart';
 import 'dignatarios.dart';
 import 'palabra_tab.dart';
@@ -78,39 +80,7 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     }
   }
 
-  Future<void> _cambiarClave() async {
-    final actual = TextEditingController();
-    final nueva = TextEditingController();
-    final guardar = await showDialog<bool>(
-      context: context,
-      builder: (contexto) => AlertDialog(
-        title: const Text('Cambiar contraseña'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: actual, obscureText: true, decoration: const InputDecoration(labelText: 'Contraseña actual')),
-            const SizedBox(height: 12),
-            TextField(
-              controller: nueva,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Nueva contraseña (mínimo 6)'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(contexto, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(contexto, true), child: const Text('Guardar')),
-        ],
-      ),
-    );
-    if (guardar != true) return;
-    try {
-      await Api.i.put('/api/admin/clave', {'actual': actual.text, 'nueva': nueva.text});
-      if (mounted) mostrarMensaje(context, 'Contraseña cambiada.');
-    } on ApiError catch (e) {
-      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
-    }
-  }
+  Future<void> _cambiarClave() => cambiarMiClave(context);
 
   /// La administradora crea la cuenta de logística o le cambia la contraseña.
   Future<void> _usuarioLogistica() async {
@@ -128,6 +98,7 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     final guardar = await showDialog<bool>(
       context: context,
       builder: (contexto) => AlertDialog(
+        icon: Icon(Icons.support_agent, color: Theme.of(contexto).colorScheme.primary, size: 34),
         title: const Text('Usuario de logística'),
         content: SizedBox(
           width: 420,
@@ -143,11 +114,22 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
                         'y escribiendo esta contraseña.',
               ),
               const SizedBox(height: 14),
-              TextField(controller: nombre, decoration: const InputDecoration(labelText: 'Nombre de quien hace la logística')),
-              const SizedBox(height: 12),
+              const Padding(
+                padding: EdgeInsets.only(left: 6, bottom: 6),
+                child: Text('Nombre de quien hace la logística', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+              ),
               TextField(
+                controller: nombre,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(hintText: 'Nombre completo', prefixIcon: Icon(Icons.person_outline)),
+              ),
+              const SizedBox(height: 16),
+              CampoClave(
                 controller: clave,
-                decoration: InputDecoration(labelText: existe ? 'Contraseña nueva (opcional)' : 'Contraseña (mínimo 6)'),
+                titulo: existe ? 'Contraseña nueva (opcional)' : 'Contraseña',
+                pista: existe ? 'Déjala vacía para no cambiarla' : 'Mínimo 6 letras o números',
+                ayuda: 'Anótala y entrégasela a la persona de logística.',
+                verAlInicio: true,
               ),
             ],
           ),

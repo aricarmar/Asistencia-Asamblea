@@ -5,6 +5,7 @@ import '../../servicios/api.dart';
 import '../../servicios/tiempo_real.dart';
 import '../../util.dart';
 import '../../widgets/comunes.dart';
+import 'convocatoria.dart';
 import 'dignatarios.dart';
 
 /// Crear, abrir y cerrar asambleas.
@@ -275,6 +276,11 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
                                   onPressed: () => _ordenDia(a),
                                   icon: const Icon(Icons.list_alt),
                                   label: Text(a.ordenDia.isEmpty ? 'Orden del día' : 'Orden del día (${a.ordenDia.length})'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => abrirConvocatoria(context, a, alGuardar: _cargar),
+                                  icon: const Icon(Icons.campaign_outlined),
+                                  label: const Text('Convocatoria'),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () async {

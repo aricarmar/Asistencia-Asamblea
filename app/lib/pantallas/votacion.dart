@@ -128,7 +128,7 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text('Resultado de la pregunta ${a.ultima!.numero}',
+                          Text('Resultado de la ${a.ultima!.etiqueta.toLowerCase()}',
                               style: TextStyle(color: colores.primary, fontWeight: FontWeight.w800)),
                           const SizedBox(height: 4),
                           Text(a.ultima!.texto, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
@@ -166,11 +166,18 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                     const Icon(Icons.how_to_vote, color: Colors.white),
                     const SizedBox(width: 8),
                     Text(
-                      'Pregunta ${p.numero}',
+                      p.practica ? 'VOTACIÓN DE PRÁCTICA' : p.etiqueta,
                       style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
                     ),
                   ],
                 ),
+                if (p.practica) ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Es solo para aprender a votar: no cuenta y no sale en el acta.',
+                    style: TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Text(
                   p.texto,

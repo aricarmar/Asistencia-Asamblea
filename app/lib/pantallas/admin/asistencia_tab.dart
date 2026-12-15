@@ -70,6 +70,19 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
     }
   }
 
+  /// Logística marca que revisó el poder escrito del apoderado (o lo desmarca).
+  Future<void> _poder(Asistencia a) async {
+    try {
+      await Api.i.put('/api/admin/asistencias/${a.id}/poder', {'revisado': !a.poderRevisado});
+      if (mounted) {
+        mostrarMensaje(context, a.poderRevisado ? 'Poder del local ${a.numero} sin revisar.' : 'Poder del local ${a.numero} revisado ✓');
+      }
+      _cargar();
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    }
+  }
+
   /// Marca que el local se fue (ya no cuenta para el quórum) o que volvió.
   Future<void> _salida(Asistencia a) async {
     final volvio = a.retirado;
@@ -119,6 +132,8 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
             .toList();
     final presentes = _lista.where((a) => !a.retirado).toList();
     final retirados = _lista.length - presentes.length;
+    final apoderados = _lista.where((a) => a.esApoderado).toList();
+    final poderes = apoderados.where((a) => a.poderRevisado).length;
     final coeficiente = presentes.fold<double>(0, (s, a) => s + a.coeficiente);
 
     return Scaffold(
@@ -143,7 +158,8 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
                   Text(
                     '${fechaBonita(asamblea.fecha)} · ${asamblea.estadoTexto} · '
                     '${presentes.length} locales presentes · ${decimal(coeficiente)} % del coeficiente'
-                    '${retirados > 0 ? ' · $retirados se retiraron' : ''}',
+                    '${retirados > 0 ? ' · $retirados se retiraron' : ''}'
+                    '${apoderados.isNotEmpty ? ' · Poderes revisados: $poderes de ${apoderados.length}' : ''}',
                     style: TextStyle(color: colores.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
@@ -203,12 +219,22 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
                           subtitle: Text(
                             '${a.tipoTexto} · C.C. ${a.cedula}\n'
                             'Local ${a.numero} · Coef. ${decimal(a.coeficiente)} % · Llegó ${a.hora} · ${a.origenTexto}'
+                            '${a.esApoderado ? (a.poderRevisado ? '\nPoder revisado ✓${a.poderRevisadoHora != null ? ' (${a.poderRevisadoHora})' : ''}' : '\nPoder sin revisar') : ''}'
                             '${a.retirado ? '\nSe retiró a las ${a.salida}' : ''}',
                           ),
                           isThreeLine: true,
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (a.esApoderado)
+                                IconButton(
+                                  tooltip: a.poderRevisado ? 'Poder revisado (tocar para desmarcar)' : 'Marcar poder revisado',
+                                  icon: Icon(
+                                    a.poderRevisado ? Icons.verified : Icons.description_outlined,
+                                    color: a.poderRevisado ? verdeOk : ambar,
+                                  ),
+                                  onPressed: () => _poder(a),
+                                ),
                               if (asamblea.abierta)
                                 IconButton(
                                   tooltip: a.retirado ? 'Volvió (reingreso)' : 'Marcar salida',

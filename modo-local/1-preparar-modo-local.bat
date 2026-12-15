@@ -17,7 +17,7 @@ echo === Paso 2 de 3: compilando la app web para usarla sin internet ===
 cd app
 call flutter pub get
 if errorlevel 1 goto error
-call flutter build web --release --no-web-resources-cdn --dart-define=API_URL=
+call flutter build web --release --no-tree-shake-icons --no-web-resources-cdn --dart-define=API_URL=
 if errorlevel 1 goto error
 cd ..
 echo.

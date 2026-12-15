@@ -32,6 +32,10 @@ class Asistencia {
   /// Hora en que se retiró («Me retiro»); null si sigue en la asamblea.
   final String? salida;
 
+  /// Solo apoderados: logística revisó el poder escrito (y a qué hora).
+  final bool poderRevisado;
+  final String? poderRevisadoHora;
+
   Asistencia({
     required this.id,
     required this.tipo,
@@ -42,6 +46,8 @@ class Asistencia {
     required this.registradoPor,
     this.numero,
     this.salida,
+    this.poderRevisado = false,
+    this.poderRevisadoHora,
   });
 
   bool get retirado => salida != null;
@@ -61,6 +67,8 @@ class Asistencia {
       registradoPor: _texto(j['registrado_por']) ?? 'asistente',
       numero: _texto(j['numero']),
       salida: _texto(j['salida']),
+      poderRevisado: j['poder_revisado'] == true,
+      poderRevisadoHora: _texto(j['poder_revisado_hora']),
     );
   }
 }
@@ -113,6 +121,8 @@ class Asamblea {
   final String? presidenteCedula;
   final String? secretarioNombre;
   final String? secretarioCedula;
+  final String? convocatoriaHora;
+  final String? convocatoriaLugar;
 
   Asamblea({
     required this.id,
@@ -128,6 +138,8 @@ class Asamblea {
     this.presidenteCedula,
     this.secretarioNombre,
     this.secretarioCedula,
+    this.convocatoriaHora,
+    this.convocatoriaLugar,
   });
 
   bool get abierta => estado == 'abierta';
@@ -150,6 +162,8 @@ class Asamblea {
       presidenteCedula: _texto(j['presidente_cedula']),
       secretarioNombre: _texto(j['secretario_nombre']),
       secretarioCedula: _texto(j['secretario_cedula']),
+      convocatoriaHora: _texto(j['convocatoria_hora']),
+      convocatoriaLugar: _texto(j['convocatoria_lugar']),
     );
   }
 }
@@ -302,6 +316,9 @@ class Pregunta {
   /// Cuántas personas se eligen (elección de varios cargos). En las demás preguntas es 1.
   final int cupos;
 
+  /// Votación de práctica: no cuenta y no sale en el acta.
+  final bool practica;
+
   /// Segundos que le quedan a la votación abierta (null si no tiene tiempo).
   final int? segundosRestantes;
 
@@ -319,9 +336,13 @@ class Pregunta {
     this.duracionSegundos,
     this.segundosRestantes,
     this.cupos = 1,
+    this.practica = false,
   });
 
   bool get variosCargos => cupos > 1;
+
+  /// «Pregunta 3», o «Práctica» si es una votación de práctica (no cuenta).
+  String get etiqueta => practica ? 'Práctica' : 'Pregunta $numero';
   bool get abierta => estado == 'abierta';
   bool get cerrada => estado == 'cerrada';
   bool get sinAbrir => estado == 'creada';
@@ -343,6 +364,7 @@ class Pregunta {
       duracionSegundos: j['duracion_segundos'] == null ? null : _entero(j['duracion_segundos']),
       segundosRestantes: j['segundos_restantes'] == null ? null : _entero(j['segundos_restantes']),
       cupos: j['cupos'] == null ? 1 : _entero(j['cupos']),
+      practica: j['practica'] == true,
     );
   }
 }

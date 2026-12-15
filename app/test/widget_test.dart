@@ -10,6 +10,11 @@ void main() {
     expect(decimal(51.234, decimales: 2), '51,23');
   });
 
+  test('minutos para los temporizadores', () {
+    expect(minutosTexto(125), '2:05');
+    expect(minutosTexto(-3), '0:00');
+  });
+
   test('fecha en formato colombiano', () {
     expect(fechaBonita('2026-11-28'), '28/11/2026');
   });

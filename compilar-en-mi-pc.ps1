@@ -32,12 +32,12 @@ flutter pub get
 if ($LASTEXITCODE -ne 0) { Fallo 'No se pudieron descargar los paquetes (revisa el internet)' }
 
 Paso 'Paso 2 de 4: compilando el APK de Android (puede tardar varios minutos la primera vez)'
-flutter build apk --release --dart-define=API_URL=$api --dart-define=WEB_URL=$web
+flutter build apk --release --no-tree-shake-icons --dart-define=API_URL=$api --dart-define=WEB_URL=$web
 if ($LASTEXITCODE -ne 0) { Fallo 'No se pudo compilar el APK' }
 Copy-Item 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $destino 'asamblea-trebolis.apk') -Force
 
 Paso 'Paso 3 de 4: compilando la app de Windows'
-flutter build windows --release --dart-define=API_URL=$api --dart-define=WEB_URL=$web
+flutter build windows --release --no-tree-shake-icons --dart-define=API_URL=$api --dart-define=WEB_URL=$web
 if ($LASTEXITCODE -ne 0) { Fallo 'No se pudo compilar la app de Windows (el APK si quedo listo)' }
 $carpetaWindows = Join-Path $destino 'App de Windows'
 if (Test-Path $carpetaWindows) { Remove-Item $carpetaWindows -Recurse -Force }

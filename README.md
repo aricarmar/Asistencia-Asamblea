@@ -67,6 +67,26 @@ Usa la misma tecnología del proyecto de parqueaderos:
 - Al empezar, la administradora o logística escriben quién preside la asamblea y quién es el secretario
   (menú → *Presidente y secretario*, o en *Asambleas*). Sus nombres salen en el acta con espacio para firmar, junto a la administradora.
 
+**Quién falta por votar**
+- Con una votación abierta, logística toca **Faltan por votar (N)** y ve qué locales presentes no han votado, con su coeficiente.
+  Desde ahí mismo puede **Registrar voto** (voto manual) a quien no tenga celular.
+
+**Aviso con sonido y vibración**
+- Cuando se abre una votación o le dan la palabra a alguien, el celular **suena y vibra** y se abre la pestaña correspondiente.
+- Cada persona puede silenciar el sonido con la **campana** de arriba (sigue la vibración y el mensaje en pantalla).
+
+**Revisar los poderes**
+- En *Asistencia*, cada apoderado tiene un botón para marcar **Poder revisado ✓** cuando logística revisa el poder escrito.
+- El acta tiene la columna *Poder* y el resumen *Poderes revisados X de Y*. Si se cambia el apoderado, hay que revisarlo de nuevo.
+
+**Votación de práctica**
+- Al crear una pregunta, activa **Votación de práctica**: sirve para que todos aprendan a votar al comenzar.
+  No cuenta en la numeración, ni sale en el acta ni en el Excel.
+
+**Convocatoria para imprimir**
+- En *Asambleas* → **Convocatoria**: escribe la hora y el lugar y se abre una hoja con la fecha, el orden del día,
+  el **código QR** para entrar a la app y un **modelo de poder** para recortar. Se imprime o se guarda como PDF para WhatsApp.
+
 **Hora de Colombia**
 - Todas las horas (llegada, salida, votos, intervenciones, apertura y cierre) se muestran en hora de Colombia y en formato
   de 12 horas (por ejemplo *3:45 p. m.*), aunque el servidor esté en otro país.
@@ -157,7 +177,7 @@ flutter create --platforms=android,web --org co.asamblea --project-name asistenc
 flutter pub get
 flutter run -d chrome --dart-define=API_URL=http://localhost:3000
 ```
-Para el celular: `flutter build apk --release --dart-define=API_URL=https://TU-DIRECCION.onrender.com`.
+Para el celular: `flutter build apk --release --no-tree-shake-icons --dart-define=API_URL=https://TU-DIRECCION.onrender.com`.
 El servidor también se puede cambiar desde el engranaje de la pantalla de ingreso.
 
 **Pruebas de la API** (borran la base indicada, por eso su nombre debe contener «prueba»):

@@ -64,7 +64,7 @@ jobs:
       - run: flutter create --platforms=android,web --org co.asamblea --project-name asistencia_asamblea .
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build web --release --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/" --dart-define=API_URL=$API_URL --dart-define=WEB_URL=$WEB_URL
+      - run: flutter build web --release --no-tree-shake-icons --no-web-resources-cdn --base-href "/${{ github.event.repository.name }}/" --dart-define=API_URL=$API_URL --dart-define=WEB_URL=$WEB_URL
       - uses: actions/upload-artifact@v4
         with:
           name: web
