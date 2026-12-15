@@ -699,7 +699,7 @@ async function abrirAsamblea({ parametros }) {
     [id]
   );
   if (!rowCount) throw new ErrorApi(404, 'Esa asamblea no existe.');
-  tiempoReal.avisar('asamblea');
+  tiempoReal.avisar('asamblea', { asamblea_id: id, abierta: true });
   return { asamblea: await asambleaElegida(id) };
 }
 
@@ -710,7 +710,7 @@ async function cerrarAsamblea({ parametros }) {
     [id]
   );
   if (!rowCount) throw new ErrorApi(409, 'Esa asamblea no está abierta.');
-  tiempoReal.avisar('asamblea');
+  tiempoReal.avisar('asamblea', { asamblea_id: id, cerrada: true });
   return { asamblea: await asambleaElegida(id) };
 }
 
@@ -927,6 +927,7 @@ async function actaHtml({ consultaUrl }) {
   const { asamblea, quorum, filas } = await datosInforme(consultaUrl.get('asamblea_id'));
   const votacionesHtml = await require('./votaciones').htmlVotaciones(asamblea.id);
   const intervencionesHtml = await require('./palabra').htmlIntervenciones(asamblea.id);
+  const historiaHtml = await require('./historial').htmlHistoria(asamblea.id);
   const generado = ahoraColombia();
   const admin = await consulta("SELECT nombre FROM administradores WHERE rol = 'administradora' ORDER BY id LIMIT 1");
   const nombreAdmin = admin.rows[0] ? admin.rows[0].nombre : '';
@@ -990,6 +991,7 @@ ${dignatarios}
 </div>
 <table><thead><tr><th>#</th><th>Local</th><th>Coeficiente</th><th>Asiste como</th><th>Nombre</th><th>Cédula</th><th>Llegada</th><th>Salida</th><th>Poder</th><th>Firma</th></tr></thead>
 <tbody>${filasHtml || '<tr><td colspan="10">Sin asistentes registrados.</td></tr>'}</tbody></table>
+${historiaHtml}
 ${votacionesHtml}
 ${intervencionesHtml}
 ${firmas}

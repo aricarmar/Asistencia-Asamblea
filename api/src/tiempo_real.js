@@ -3,6 +3,12 @@
 const { WebSocketServer } = require('ws');
 
 let wss = null;
+// Funciones que quieren enterarse de cada aviso (por ejemplo, la historia del quórum).
+const oyentes = [];
+
+function escuchar(fn) {
+  oyentes.push(fn);
+}
 
 function iniciar(servidor) {
   wss = new WebSocketServer({ server: servidor, path: '/ws' });
@@ -23,6 +29,11 @@ function iniciar(servidor) {
 }
 
 function avisar(evento, datos = {}) {
+  for (const fn of oyentes) {
+    try {
+      fn(evento, datos);
+    } catch (_) { /* un oyente con error no detiene los avisos */ }
+  }
   if (!wss) return;
   const mensaje = JSON.stringify({ evento, ...datos });
   wss.clients.forEach((s) => {
@@ -34,4 +45,4 @@ function cerrar() {
   if (wss) wss.close();
 }
 
-module.exports = { iniciar, avisar, cerrar };
+module.exports = { iniciar, avisar, cerrar, escuchar };

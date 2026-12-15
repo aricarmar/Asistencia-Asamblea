@@ -26,19 +26,25 @@ const CONSULTAS = {
 
 // Tablas que se agregaron después: un respaldo viejo puede no traerlas.
 const OPCIONALES = {
+  quorum_historial: `SELECT id, asamblea_id, momento, evento, detalle, locales, coeficiente::text AS coeficiente,
+              porcentaje::text AS porcentaje, hay_quorum FROM quorum_historial ORDER BY id`,
   intervenciones: `SELECT id, asamblea_id, local_id, locales_texto, nombre, tema, estado, pedida_en, inicio_en, fin_en, termina_en
               FROM intervenciones ORDER BY id`,
 };
 
-async function exportar() {
+async function datosRespaldo() {
   const tablas = {};
   for (const [nombre, sql] of Object.entries({ ...CONSULTAS, ...OPCIONALES })) {
     const { rows } = await consulta(sql);
     tablas[nombre] = rows;
   }
   tablas.configuracion = (await consulta('SELECT clave, valor FROM configuracion ORDER BY clave')).rows;
+  return { tipo: 'respaldo-asistencia-asamblea', version: 1, copropiedad: COPROPIEDAD, creado: new Date().toISOString(), tablas };
+}
+
+async function exportar() {
   const fecha = ahoraColombia().compacta;
-  const datos = { tipo: 'respaldo-asistencia-asamblea', version: 1, copropiedad: COPROPIEDAD, creado: new Date().toISOString(), tablas };
+  const datos = await datosRespaldo();
   return {
     __crudo: true,
     tipo: 'application/json; charset=utf-8',
@@ -64,6 +70,7 @@ async function importar({ cuerpo }) {
   validar(r);
   const t = r.tablas;
   await transaccion(async (bd) => {
+    await bd.query('DELETE FROM quorum_historial');
     await bd.query('DELETE FROM intervenciones');
     await bd.query('DELETE FROM votos');
     await bd.query('DELETE FROM preguntas');
@@ -120,6 +127,13 @@ async function importar({ cuerpo }) {
           v.seleccion ? JSON.stringify(v.seleccion) : null]
       );
     }
+    for (const h of Array.isArray(t.quorum_historial) ? t.quorum_historial : []) {
+      await bd.query(
+        `INSERT INTO quorum_historial (id, asamblea_id, momento, evento, detalle, locales, coeficiente, porcentaje, hay_quorum)
+         VALUES ($1, $2, $3::timestamptz, $4, $5, $6, $7, $8, $9)`,
+        [h.id, h.asamblea_id, h.momento, h.evento, h.detalle, h.locales, h.coeficiente, h.porcentaje, h.hay_quorum === true]
+      );
+    }
     for (const i of Array.isArray(t.intervenciones) ? t.intervenciones : []) {
       await bd.query(
         `INSERT INTO intervenciones (id, asamblea_id, local_id, locales_texto, nombre, tema, estado, pedida_en, inicio_en, fin_en, termina_en)
@@ -134,7 +148,7 @@ async function importar({ cuerpo }) {
       }
     }
     // Los contadores de id siguen después del último número cargado.
-    for (const tabla of ['locales', 'asambleas', 'asistencias', 'preguntas', 'votos', 'intervenciones']) {
+    for (const tabla of ['locales', 'asambleas', 'asistencias', 'preguntas', 'votos', 'intervenciones', 'quorum_historial']) {
       await bd.query(
         `SELECT setval(pg_get_serial_sequence('${tabla}', 'id'), COALESCE((SELECT MAX(id) FROM ${tabla}), 0) + 1, false)`
       );
@@ -199,11 +213,87 @@ document.getElementById('boton').onclick = async () => {
   return { __crudo: true, tipo: 'text/html; charset=utf-8', cuerpo: html };
 }
 
+// ---------- Respaldo automático (modo sin internet) ----------
+// Si el portátil que hace de servidor se apaga o se daña, queda una copia reciente en Documentos.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+const MAX_ARCHIVOS = 60;
+const auto = { activo: false, carpeta: null, minutos: 5, ultimo: null, ultimaHuella: null, error: null };
+
+function esModoLocal() {
+  const carpeta = path.resolve(process.env.CARPETA_WEB || path.join(__dirname, '..', 'publico'));
+  return !process.env.RENDER && fs.existsSync(path.join(carpeta, 'index.html'));
+}
+
+function carpetaRespaldos() {
+  return path.resolve(process.env.CARPETA_RESPALDOS || path.join(os.homedir(), 'Documents', 'Respaldos Asamblea Trebolis'));
+}
+
+// Guarda una copia solo si algo cambió desde la anterior. Devuelve el nombre del archivo o null.
+async function guardarRespaldoAutomatico(carpeta = auto.carpeta || carpetaRespaldos(), { forzar = false } = {}) {
+  const datos = await datosRespaldo();
+  const huella = crypto.createHash('sha256').update(JSON.stringify(datos.tablas)).digest('hex');
+  if (!forzar && huella === auto.ultimaHuella) return null;
+  fs.mkdirSync(carpeta, { recursive: true });
+  const nombre = `respaldo-asamblea-${ahoraColombia().compacta}.json`;
+  fs.writeFileSync(path.join(carpeta, nombre), JSON.stringify(datos));
+  auto.ultimaHuella = huella;
+  auto.ultimo = { archivo: nombre, hora: ahoraColombia().hora };
+  // Conserva solo los más recientes.
+  const archivos = fs.readdirSync(carpeta).filter((f) => /^respaldo-asamblea-.*\.json$/.test(f)).sort();
+  for (const viejo of archivos.slice(0, Math.max(0, archivos.length - MAX_ARCHIVOS))) {
+    try { fs.unlinkSync(path.join(carpeta, viejo)); } catch (_) { /* si no se puede borrar, se deja */ }
+  }
+  return nombre;
+}
+
+function iniciarRespaldoAutomatico() {
+  if (!esModoLocal() || process.env.NODE_ENV === 'test' || process.env.RESPALDO_AUTOMATICO === 'no') return null;
+  auto.activo = true;
+  auto.carpeta = carpetaRespaldos();
+  auto.minutos = Math.max(1, Number(process.env.RESPALDO_MINUTOS || 5));
+  const tarea = () => guardarRespaldoAutomatico().then(() => { auto.error = null; }).catch((err) => {
+    auto.error = err.message;
+    console.error('No se pudo guardar el respaldo automático:', err.message);
+  });
+  console.log(`Respaldo automático cada ${auto.minutos} minutos en: ${auto.carpeta}`);
+  tarea();
+  const intervalo = setInterval(tarea, auto.minutos * 60 * 1000);
+  intervalo.unref();
+  return intervalo;
+}
+
+function contarRespaldos(carpeta) {
+  try {
+    return fs.readdirSync(carpeta).filter((f) => /^respaldo-asamblea-.*\.json$/.test(f)).length;
+  } catch (_) {
+    return 0;
+  }
+}
+
+async function estadoRespaldoAutomatico() {
+  return {
+    activo: auto.activo,
+    modo_local: esModoLocal(),
+    carpeta: auto.carpeta,
+    cada_minutos: auto.minutos,
+    ultimo: auto.ultimo,
+    archivos: auto.carpeta ? contarRespaldos(auto.carpeta) : 0,
+    error: auto.error,
+  };
+}
+
+async function respaldoAhora() {
+  if (!auto.activo) throw new ErrorApi(409, 'El respaldo automático solo funciona en el modo sin internet.');
+  const archivo = await guardarRespaldoAutomatico(auto.carpeta, { forzar: true });
+  return { ok: true, archivo, carpeta: auto.carpeta };
+}
+
 // Para el código QR: ¿está en modo sin internet? ¿cuál es la dirección del computador en el Wi-Fi?
 async function red() {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
   const carpeta = path.resolve(process.env.CARPETA_WEB || path.join(__dirname, '..', 'publico'));
   const modoLocal = !process.env.RENDER && fs.existsSync(path.join(carpeta, 'index.html'));
   const puerto = Number(process.env.PORT || 3000);
@@ -223,6 +313,10 @@ const rutasRespaldo = [
   ['GET', '/api/admin/respaldo', exportar, 'admin'],
   ['GET', '/api/admin/respaldo/importar', paginaImportar, 'admin'],
   ['POST', '/api/admin/respaldo/importar', importar, 'admin'],
+  ['GET', '/api/admin/respaldo/automatico', estadoRespaldoAutomatico, 'admin'],
+  ['POST', '/api/admin/respaldo/automatico', respaldoAhora, 'admin'],
 ];
 
-module.exports = { rutasRespaldo };
+module.exports = {
+  rutasRespaldo, iniciarRespaldoAutomatico, guardarRespaldoAutomatico, estadoRespaldoAutomatico, esModoLocal, datosRespaldo,
+};

@@ -152,3 +152,17 @@ ALTER TABLE preguntas ADD COLUMN IF NOT EXISTS practica BOOLEAN NOT NULL DEFAULT
 -- Datos de la convocatoria impresa.
 ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS convocatoria_hora VARCHAR(60);
 ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS convocatoria_lugar VARCHAR(200);
+
+-- Historia del quórum: cómo cambió durante la asamblea (apertura, votaciones, cuando se alcanzó o se perdió, cierre).
+CREATE TABLE IF NOT EXISTS quorum_historial (
+  id          SERIAL PRIMARY KEY,
+  asamblea_id INT           NOT NULL REFERENCES asambleas(id) ON DELETE CASCADE,
+  momento     TIMESTAMPTZ   NOT NULL DEFAULT now(),
+  evento      VARCHAR(30)   NOT NULL,
+  detalle     VARCHAR(250),
+  locales     INT           NOT NULL,
+  coeficiente NUMERIC(12,6) NOT NULL,
+  porcentaje  NUMERIC(8,4)  NOT NULL,
+  hay_quorum  BOOLEAN       NOT NULL
+);
+CREATE INDEX IF NOT EXISTS quorum_historial_asamblea ON quorum_historial (asamblea_id, momento);

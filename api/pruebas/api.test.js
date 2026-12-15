@@ -44,7 +44,7 @@ async function pedir(metodo, ruta, { cuerpo, token } = {}) {
 }
 
 test.before(async () => {
-  await bd.pool.query('DROP TABLE IF EXISTS intervenciones, configuracion, votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
+  await bd.pool.query('DROP TABLE IF EXISTS quorum_historial, intervenciones, configuracion, votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
   servidor = await arrancar(0);
   base = `http://127.0.0.1:${servidor.address().port}`;
 });
@@ -1112,6 +1112,120 @@ test('convocatoria para imprimir: fecha larga, hora, lugar, orden del día, QR y
   assert.ok(!malo.includes('javascript:alert') && !malo.includes('qrcode.min.js'));
   const { fechaLarga } = require('../src/convocatoria');
   assert.equal(fechaLarga('2026-12-20'), 'domingo 20 de diciembre de 2026');
+});
+
+test('historia del quórum: apertura, votaciones, cuándo se alcanzó y se perdió, y sale en el acta', async () => {
+  const historial = require('../src/historial');
+  await historial.terminar();
+  const q = (await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos;
+  assert.equal((await pedir('GET', '/api/gestion/quorum/historia', { token: tokenVarios })).estado, 403);
+  let h = (await pedir('GET', '/api/gestion/quorum/historia', { token: tokenLogistica })).datos;
+  // Las votaciones de las pruebas anteriores quedaron registradas (las de práctica no)
+  assert.ok(h.eventos.some((e) => e.evento === 'votacion_abierta' && /Pregunta \d+:/.test(e.detalle)));
+  assert.ok(h.eventos.some((e) => e.evento === 'votacion_cerrada'));
+  assert.ok(!h.eventos.some((e) => (e.detalle || '').includes('práctica')));
+  assert.match(h.eventos[0].hora, /[ap]\. m\.$/);
+  // Cerrar y volver a abrir la asamblea deja «cierre» y «apertura»
+  await pedir('POST', `/api/admin/asambleas/${q.asamblea.id}/cerrar`, { token: tokenAdmin });
+  await pedir('POST', `/api/admin/asambleas/${q.asamblea.id}/abrir`, { token: tokenAdmin });
+  await historial.terminar();
+  h = (await pedir('GET', '/api/gestion/quorum/historia', { token: tokenLogistica })).datos;
+  const eventos = h.eventos.map((e) => e.evento);
+  assert.ok(eventos.includes('cierre') && eventos.includes('apertura'));
+  const ultimaApertura = h.eventos.filter((e) => e.evento === 'apertura').pop();
+  assert.equal(ultimaApertura.locales, q.locales_presentes);
+  assert.equal(ultimaApertura.titulo, 'Se abrió la asamblea');
+  // Cambios de quórum: si no lo había, al llegar a más del 50 % se registra «Se alcanzó el quórum»
+  const yaHabia = h.eventos.some((e) => e.evento === 'quorum_si');
+  assert.equal(yaHabia, h.eventos.some((e) => e.hay_quorum));
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('Historia del quórum') && acta.includes('Se abrió la asamblea'));
+});
+
+test('historia del quórum: registra cuando se alcanza, se pierde y se recupera', async () => {
+  const historial = require('../src/historial');
+  // Asamblea nueva solo para esta prueba, con locales de coeficiente conocido
+  const q0 = (await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos;
+  await pedir('POST', `/api/admin/asambleas/${q0.asamblea.id}/cerrar`, { token: tokenAdmin });
+  const nueva = await pedir('POST', '/api/admin/asambleas', { token: tokenAdmin, cuerpo: { nombre: 'Prueba de quórum', fecha: '2026-12-20' } });
+  const id = nueva.datos.asamblea.id;
+  await pedir('POST', `/api/admin/asambleas/${id}/abrir`, { token: tokenAdmin });
+  await historial.terminar();
+  const locales = (await pedir('GET', '/api/admin/locales', { token: tokenAdmin })).datos.locales
+    .filter((l) => l.activo !== false).sort((a, b) => b.coeficiente - a.coeficiente);
+  const total = locales.reduce((s, l) => s + l.coeficiente, 0);
+  // Registra locales hasta pasar el 50 %
+  const registrados = [];
+  let suma = 0;
+  for (const l of locales) {
+    const r = await pedir('POST', '/api/admin/asistencias', { token: tokenLogistica, cuerpo: { numero: l.numero, tipo: 'propietario' } });
+    assert.equal(r.estado, 200, JSON.stringify(r.datos));
+    registrados.push(r.datos.asistencia);
+    suma += l.coeficiente;
+    if (suma / total > 0.5) break;
+  }
+  await historial.terminar();
+  let h = (await pedir('GET', `/api/gestion/quorum/historia?asamblea_id=${id}`, { token: tokenLogistica })).datos;
+  assert.deepEqual(h.eventos.map((e) => e.evento), ['apertura', 'quorum_si']);
+  assert.equal(h.eventos[1].hay_quorum, true);
+  // El último en llegar se retira: se pierde el quórum
+  const ultimo = registrados[registrados.length - 1];
+  await pedir('POST', `/api/admin/asistencias/${ultimo.id}/salida`, { token: tokenLogistica });
+  await historial.terminar();
+  h = (await pedir('GET', `/api/gestion/quorum/historia?asamblea_id=${id}`, { token: tokenLogistica })).datos;
+  assert.equal(h.eventos[h.eventos.length - 1].evento, 'quorum_no');
+  assert.equal(h.eventos[h.eventos.length - 1].titulo, 'Se perdió el quórum');
+  // Vuelve: se recupera
+  await pedir('DELETE', `/api/admin/asistencias/${ultimo.id}/salida`, { token: tokenLogistica });
+  await historial.terminar();
+  h = (await pedir('GET', `/api/gestion/quorum/historia?asamblea_id=${id}`, { token: tokenLogistica })).datos;
+  assert.equal(h.eventos[h.eventos.length - 1].evento, 'quorum_recuperado');
+  // Se deja todo como estaba para las pruebas siguientes
+  await pedir('POST', `/api/admin/asambleas/${id}/cerrar`, { token: tokenAdmin });
+  await pedir('DELETE', `/api/admin/asambleas/${id}?forzar=si`, { token: tokenAdmin });
+  await pedir('POST', `/api/admin/asambleas/${q0.asamblea.id}/abrir`, { token: tokenAdmin });
+  await historial.terminar();
+});
+
+test('lista de revisión: dice qué está listo, qué falta y lleva a la pantalla para arreglarlo', async () => {
+  assert.equal((await pedir('GET', '/api/admin/revision', { token: tokenLogistica })).estado, 403);
+  const r = await pedir('GET', '/api/admin/revision', { token: tokenAdmin });
+  assert.equal(r.estado, 200, JSON.stringify(r.datos));
+  const p = Object.fromEntries(r.datos.puntos.map((x) => [x.clave, x]));
+  assert.equal(p.servidor.estado, 'ok');
+  assert.equal(p.locales.estado, 'ok');
+  assert.equal(p.logistica.estado, 'ok');
+  assert.equal(p.asamblea.estado, 'ok');
+  assert.equal(p.dignatarios.estado, 'ok');
+  assert.equal(p.practica.estado, 'ok');
+  assert.equal(p.convocatoria.estado, 'ok');
+  assert.ok(['ok', 'falta'].includes(p.coeficientes.estado));
+  assert.equal(p.coeficientes.ir_a, 'locales');
+  assert.ok(p.quorum, 'con la asamblea abierta muestra el quórum');
+  assert.equal(r.datos.listos, r.datos.puntos.filter((x) => x.estado === 'ok').length);
+  assert.equal(r.datos.total, r.datos.puntos.length);
+  assert.equal(typeof r.datos.modo_local, 'boolean');
+  assert.equal(Boolean(p.respaldo), r.datos.modo_local); // solo en modo sin internet
+});
+
+test('respaldo automático: guarda una copia solo si algo cambió y conserva las más recientes', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { guardarRespaldoAutomatico } = require('../src/respaldo');
+  const carpeta = fs.mkdtempSync(path.join(os.tmpdir(), 'respaldos-'));
+  const primero = await guardarRespaldoAutomatico(carpeta);
+  assert.match(primero, /^respaldo-asamblea-\d{8}-\d{4}\.json$/);
+  const datos = JSON.parse(fs.readFileSync(path.join(carpeta, primero), 'utf8'));
+  assert.equal(datos.tipo, 'respaldo-asistencia-asamblea');
+  assert.ok(Array.isArray(datos.tablas.quorum_historial));
+  assert.equal(await guardarRespaldoAutomatico(carpeta), null); // nada cambió
+  assert.ok(await guardarRespaldoAutomatico(carpeta, { forzar: true }));
+  const estado = await pedir('GET', '/api/admin/respaldo/automatico', { token: tokenAdmin });
+  assert.equal(estado.datos.activo, false);
+  assert.equal((await pedir('POST', '/api/admin/respaldo/automatico', { token: tokenAdmin })).estado, 409);
+  assert.equal((await pedir('GET', '/api/admin/respaldo/automatico', { token: tokenLogistica })).estado, 403);
+  fs.rmSync(carpeta, { recursive: true, force: true });
 });
 
 test('el respaldo incluye intervenciones, retiros y elecciones', async () => {

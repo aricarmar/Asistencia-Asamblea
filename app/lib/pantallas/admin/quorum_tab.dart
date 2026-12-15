@@ -4,6 +4,7 @@ import '../../modelos.dart';
 import '../../servicios/api.dart';
 import '../../servicios/tiempo_real.dart';
 import '../../widgets/comunes.dart';
+import 'historia_quorum.dart';
 
 /// Quórum en vivo y últimos en llegar.
 class QuorumPestana extends StatefulWidget {
@@ -18,7 +19,12 @@ class QuorumPestana extends StatefulWidget {
 class _QuorumPestanaState extends State<QuorumPestana> with RefrescoEnVivo<QuorumPestana> {
   Quorum? _quorum;
   List<Asistencia> _ultimos = [];
+  List<MomentoQuorum> _historia = [];
   String? _error;
+
+  @override
+  Set<String> get eventosQueEscucha =>
+      const {'asistencia', 'asamblea', 'locales', 'votacion', 'quorum_historia', 'conectado'};
 
   @override
   void initState() {
@@ -32,7 +38,11 @@ class _QuorumPestanaState extends State<QuorumPestana> with RefrescoEnVivo<Quoru
 
   Future<void> _cargar() async {
     try {
-      final r = await Future.wait([Api.i.get('/api/quorum'), Api.i.get('/api/admin/asistencias')]);
+      final r = await Future.wait([
+        Api.i.get('/api/quorum'),
+        Api.i.get('/api/admin/asistencias'),
+        Api.i.get('/api/gestion/quorum/historia').catchError((_) => <String, dynamic>{}),
+      ]);
       if (!mounted) return;
       final lista = (r[1]['asistencias'] as List? ?? const [])
           .map((e) => Asistencia.desde(e))
@@ -42,6 +52,9 @@ class _QuorumPestanaState extends State<QuorumPestana> with RefrescoEnVivo<Quoru
       setState(() {
         _quorum = Quorum.desde(r[0]);
         _ultimos = lista;
+        _historia = (r[2]['eventos'] as List? ?? const [])
+            .map((e) => MomentoQuorum.desde(Map<String, dynamic>.from(e as Map)))
+            .toList();
         _error = null;
       });
     } on ApiError catch (e) {
@@ -95,6 +108,8 @@ class _QuorumPestanaState extends State<QuorumPestana> with RefrescoEnVivo<Quoru
                   const SizedBox(height: 8),
                 ],
                 TarjetaQuorum(quorum: q),
+                const SizedBox(height: 16),
+                HistoriaQuorum(momentos: _historia),
                 const SizedBox(height: 16),
                 Text('Últimos en llegar', style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 6),

@@ -20,6 +20,14 @@ class IngresoPantalla extends StatefulWidget {
 class _IngresoPantallaState extends State<IngresoPantalla> {
   final _numero = TextEditingController();
 
+  @override
+  void initState() {
+    super.initState();
+    // Despierta el servidor apenas se abre la app (en el plan gratis de Render se duerme si nadie lo usa),
+    // así cuando la persona termine de escribir ya está listo.
+    Api.i.get('/api/salud').then((_) {}, onError: (_) {});
+  }
+
   /// false = elegir quién entra; true = escribir el número del local.
   bool _esLocal = false;
   bool _cargando = false;

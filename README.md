@@ -87,6 +87,22 @@ Usa la misma tecnología del proyecto de parqueaderos:
 - En *Asambleas* → **Convocatoria**: escribe la hora y el lugar y se abre una hoja con la fecha, el orden del día,
   el **código QR** para entrar a la app y un **modelo de poder** para recortar. Se imprime o se guarda como PDF para WhatsApp.
 
+**Lista de revisión (antes de la asamblea)**
+- Menú → **Lista de revisión** (solo la administradora). Revisa con ✓ / ⚠ / ✗: servidor, locales, que los coeficientes
+  sumen 100 %, propietarios con cédula, usuario de logística, asamblea creada, orden del día, convocatoria, presidente y
+  secretario, votación de práctica y preguntas preparadas. Cada punto pendiente tiene **Arreglar**, que lleva a la pantalla.
+- Al abrirla **despierta el servidor**: Render (plan gratis) se duerme si nadie lo usa por 15 minutos y la primera vez tarda
+  hasta un minuto. Ábrela unos minutos antes de empezar. La app también lo despierta sola al abrirse.
+
+**Historia del quórum**
+- Se guarda sola: cuándo se abrió la asamblea, cuándo se **alcanzó**, **perdió** o **recuperó** el quórum, cada votación
+  abierta y cerrada, y el cierre, con la hora, los locales presentes y el porcentaje. Se ve en la pestaña *Quórum* y sale en el acta.
+
+**Respaldo automático (modo sin internet)**
+- Con el portátil como servidor, cada 5 minutos se guarda una copia en **Documentos → Respaldos Asamblea Trebolis**
+  (solo si algo cambió; se conservan las 60 más recientes). Si el portátil se apaga, se carga la última con
+  *Cargar respaldo*. En la lista de revisión se ve la hora del último y hay un botón **Guardar ahora**.
+
 **Hora de Colombia**
 - Todas las horas (llegada, salida, votos, intervenciones, apertura y cierre) se muestran en hora de Colombia y en formato
   de 12 horas (por ejemplo *3:45 p. m.*), aunque el servidor esté en otro país.

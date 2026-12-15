@@ -16,6 +16,7 @@ import 'palabra_tab.dart';
 import 'proyeccion.dart';
 import 'locales_tab.dart';
 import 'quorum_tab.dart';
+import 'revision.dart';
 import 'votaciones_tab.dart';
 
 /// Panel de la administradora y de logística.
@@ -81,6 +82,20 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
   }
 
   Future<void> _cambiarClave() => cambiarMiClave(context);
+
+  /// Lista de revisión antes de la asamblea. Si se toca «Arreglar», lleva a la pantalla que toca.
+  Future<void> _revision() async {
+    final irA = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const RevisionPantalla()));
+    if (!mounted || irA == null) return;
+    switch (irA) {
+      case 'logistica':
+        _usuarioLogistica();
+      case 'dignatarios':
+        editarDignatariosActual(context);
+      default:
+        _ir(irA);
+    }
+  }
 
   /// La administradora crea la cuenta de logística o le cambia la contraseña.
   Future<void> _usuarioLogistica() async {
@@ -229,6 +244,9 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
       case 'dignatarios':
         editarDignatariosActual(context);
         break;
+      case 'revision':
+        _revision();
+        break;
       case 'compartir':
         Navigator.push(context, MaterialPageRoute(builder: (_) => const CompartirPantalla()));
         break;
@@ -296,6 +314,11 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
                 value: 'proyectar',
                 child: ListTile(leading: Icon(Icons.tv), title: Text('Pantalla para proyectar'), contentPadding: EdgeInsets.zero),
               ),
+              if (Api.i.esAdmin)
+                const PopupMenuItem(
+                  value: 'revision',
+                  child: ListTile(leading: Icon(Icons.fact_check_outlined), title: Text('Lista de revisión'), contentPadding: EdgeInsets.zero),
+                ),
               const PopupMenuItem(
                 value: 'dignatarios',
                 child: ListTile(leading: Icon(Icons.gavel), title: Text('Presidente y secretario'), contentPadding: EdgeInsets.zero),

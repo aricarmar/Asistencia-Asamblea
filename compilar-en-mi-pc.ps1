@@ -40,8 +40,15 @@ Paso 'Paso 3 de 4: compilando la app de Windows'
 flutter build windows --release --no-tree-shake-icons --dart-define=API_URL=$api --dart-define=WEB_URL=$web
 if ($LASTEXITCODE -ne 0) { Fallo 'No se pudo compilar la app de Windows (el APK si quedo listo)' }
 $carpetaWindows = Join-Path $destino 'App de Windows'
-if (Test-Path $carpetaWindows) { Remove-Item $carpetaWindows -Recurse -Force }
-Copy-Item 'build\windows\x64\runner\Release' $carpetaWindows -Recurse -Force
+# Si la app de Windows esta abierta, se cierra para poder reemplazarla.
+Stop-Process -Name 'asistencia_asamblea' -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+if (Test-Path $carpetaWindows) { Remove-Item $carpetaWindows -Recurse -Force -ErrorAction SilentlyContinue }
+if (Test-Path $carpetaWindows) {
+  Fallo 'No se pudo reemplazar la app de Windows. Cierra la app "Asamblea Trebolis" y las ventanas de esa carpeta, y vuelve a compilar'
+}
+New-Item -ItemType Directory -Force -Path $carpetaWindows | Out-Null
+Copy-Item 'build\windows\x64\runner\Release\*' $carpetaWindows -Recurse -Force
 
 Paso 'Paso 4 de 4: creando el acceso directo en el Escritorio'
 $exe = Join-Path $carpetaWindows 'asistencia_asamblea.exe'

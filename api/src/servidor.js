@@ -9,8 +9,14 @@ const { rutasVotacion, cerrarVencidas } = require('./votaciones');
 const { rutasConfiguracion } = require('./configuracion');
 const { rutasRespaldo } = require('./respaldo');
 const { rutasPalabra } = require('./palabra');
+const historial = require('./historial');
+const { rutasRevision } = require('./revision');
 
-const rutas = [...rutasBase, ...rutasVotacion, ...rutasPalabra, ...rutasRespaldo, ...rutasConfiguracion];
+const rutas = [
+  ...rutasBase, ...rutasVotacion, ...rutasPalabra, ...rutasRespaldo, ...rutasConfiguracion,
+  ...historial.rutasHistorial, ...rutasRevision,
+];
+historial.iniciar();
 const { verificar } = require('./token');
 const { ErrorApi } = require('./utilidades');
 const bd = require('./bd');
@@ -174,6 +180,9 @@ async function arrancar(puerto = Number(process.env.PORT || 3000)) {
   const reloj = setInterval(() => cerrarVencidas().catch(() => {}), 2000);
   reloj.unref();
   servidor.on('close', () => clearInterval(reloj));
+  // En modo sin internet: copia de seguridad automática en el computador cada pocos minutos.
+  const respaldoAuto = require('./respaldo').iniciarRespaldoAutomatico();
+  if (respaldoAuto) servidor.on('close', () => clearInterval(respaldoAuto));
   const puertoReal = servidor.address().port;
   console.log(`API de Asistencia a Asamblea escuchando en el puerto ${puertoReal}`);
   if (fs.existsSync(path.join(CARPETA_WEB, 'index.html')) && process.env.NODE_ENV !== 'test') {
