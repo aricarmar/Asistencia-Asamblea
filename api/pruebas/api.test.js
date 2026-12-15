@@ -44,7 +44,7 @@ async function pedir(metodo, ruta, { cuerpo, token } = {}) {
 }
 
 test.before(async () => {
-  await bd.pool.query('DROP TABLE IF EXISTS configuracion, votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
+  await bd.pool.query('DROP TABLE IF EXISTS intervenciones, configuracion, votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
   servidor = await arrancar(0);
   base = `http://127.0.0.1:${servidor.address().port}`;
 });
@@ -189,7 +189,7 @@ test('el propietario queda presente al ingresar y el quórum sube', async () => 
   assert.equal(r.datos.asistencia_nueva, true);
   assert.equal(r.datos.local.asistencia.tipo, 'propietario');
   assert.equal(r.datos.local.asistencia.nombre, 'Rosa Elena Prieto');
-  assert.match(r.datos.local.asistencia.hora, /^\d\d:\d\d$/);
+  assert.match(r.datos.local.asistencia.hora, /^\d{1,2}:\d\d [ap]\. m\.$/); // hora de Colombia, formato 12 horas
   // Si alguien más entra con el mismo local, no se duplica.
   const dup = await pedir('POST', '/api/acceso', { cuerpo: { numero: 'L-1', tipo: 'apoderado', apoderado_nombre: 'Otra Persona', apoderado_cedula: '99887766' } });
   assert.equal(dup.datos.asistencia_nueva, false);
@@ -795,4 +795,238 @@ test('informes con el resultado de la decisión', async () => {
   assert.ok(acta.includes('NO APROBADA') || acta.includes('APROBADA'));
   const csv = await (await fetch(`${base}/api/gestion/informes/votaciones.csv?token=${tokenAdmin}`)).text();
   assert.ok(csv.includes('Tipo de decisión'));
+});
+
+
+// ---------------- Presidente y secretario, pedir la palabra, elección de varios cargos y «Me retiro» ----------------
+
+let token13;
+let token14;
+
+test('presidente y secretario de la asamblea salen en el acta', async () => {
+  const q = await pedir('GET', '/api/quorum', { token: tokenAdmin });
+  const id = q.datos.asamblea.id;
+  const cuerpo = {
+    presidente_nombre: '  Rosa   Elena Díaz ', presidente_cedula: '51.222.333',
+    secretario_nombre: 'Pedro Ruiz', secretario_cedula: '',
+  };
+  assert.equal((await pedir('PUT', `/api/gestion/asambleas/${id}/dignatarios`, { token: tokenVarios, cuerpo })).estado, 403);
+  const r = await pedir('PUT', `/api/gestion/asambleas/${id}/dignatarios`, { token: tokenLogistica, cuerpo });
+  assert.equal(r.estado, 200, JSON.stringify(r.datos));
+  assert.equal(r.datos.asamblea.presidente_nombre, 'Rosa Elena Díaz');
+  assert.equal(r.datos.asamblea.presidente_cedula, '51222333');
+  assert.equal(r.datos.asamblea.secretario_nombre, 'Pedro Ruiz');
+  assert.equal(r.datos.asamblea.secretario_cedula, null);
+  const mal = await pedir('PUT', `/api/gestion/asambleas/${id}/dignatarios`, { token: tokenLogistica, cuerpo: { presidente_cedula: '123' } });
+  assert.equal(mal.estado, 400);
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('Rosa Elena Díaz') && acta.includes('Presidente de la asamblea'));
+  assert.ok(acta.includes('Secretario de la asamblea') && acta.includes('Pedro Ruiz'));
+  assert.ok(acta.includes('hora de Colombia'));
+  const csv = await (await fetch(`${base}/api/admin/informes/asistencia.csv?token=${tokenAdmin}`)).text();
+  assert.ok(csv.includes('Presidente de la asamblea;Rosa Elena Díaz'));
+});
+
+test('pedir la palabra: fila, turno con tiempo, +1 minuto y terminar', async () => {
+  token13 = (await pedir('POST', '/api/acceso', { cuerpo: { numero: '13', tipo: 'propietario' } })).datos.token;
+  token14 = (await pedir('POST', '/api/acceso', { cuerpo: { numero: '14', tipo: 'propietario' } })).datos.token;
+  assert.equal((await pedir('PUT', '/api/gestion/palabra/duracion', { token: tokenVarios, cuerpo: { duracion_segundos: 120 } })).estado, 403);
+  const dur = await pedir('PUT', '/api/gestion/palabra/duracion', { token: tokenLogistica, cuerpo: { duracion_segundos: 120 } });
+  assert.equal(dur.datos.duracion_segundos, 120);
+
+  const pide = await pedir('POST', '/api/palabra', { token: tokenVarios, cuerpo: { tema: 'Presupuesto de pintura' } });
+  assert.equal(pide.estado, 200, JSON.stringify(pide.datos));
+  assert.equal((await pedir('POST', '/api/palabra', { token: tokenVarios, cuerpo: {} })).estado, 409);
+  assert.equal((await pedir('POST', '/api/palabra', { token: token13, cuerpo: {} })).estado, 200);
+  assert.equal((await pedir('POST', '/api/palabra', { token: token14, cuerpo: {} })).estado, 200);
+  assert.equal((await pedir('POST', '/api/palabra', { token: tokenLogistica, cuerpo: {} })).estado, 403);
+
+  const mia = await pedir('GET', '/api/palabra', { token: token13 });
+  assert.equal(mia.datos.mia.posicion, 2);
+  assert.equal(mia.datos.en_fila, 3);
+  assert.equal(mia.datos.puede_pedir, true);
+  assert.equal(mia.datos.fila, undefined); // los asistentes no ven la lista completa
+
+  const g = await pedir('GET', '/api/palabra', { token: tokenLogistica });
+  assert.equal(g.datos.fila.length, 3);
+  assert.equal(g.datos.fila[0].locales, '9, 10');
+  assert.equal(g.datos.fila[0].tema, 'Presupuesto de pintura');
+  assert.match(g.datos.fila[0].hora_pedida, /[ap]\. m\.$/);
+  const [primera, segunda, tercera] = g.datos.fila;
+
+  assert.equal((await pedir('DELETE', `/api/gestion/palabra/${tercera.id}`, { token: tokenLogistica })).estado, 200);
+  assert.equal((await pedir('POST', `/api/gestion/palabra/${primera.id}/turno`, { token: tokenVarios })).estado, 403);
+  const turno = await pedir('POST', `/api/gestion/palabra/${primera.id}/turno`, { token: tokenLogistica });
+  assert.equal(turno.estado, 200);
+  assert.equal(turno.datos.intervencion.estado, 'hablando');
+  assert.ok(turno.datos.intervencion.segundos_restantes > 110 && turno.datos.intervencion.segundos_restantes <= 120);
+  const habla = await pedir('GET', '/api/palabra', { token: tokenVarios });
+  assert.equal(habla.datos.mia.posicion, 0);
+  assert.equal(habla.datos.actual.nombre, habla.datos.mia.nombre);
+  const mas = await pedir('POST', `/api/gestion/palabra/${primera.id}/tiempo`, { token: tokenLogistica, cuerpo: { segundos: 60 } });
+  assert.ok(mas.datos.intervencion.segundos_restantes > 170);
+  const proy = await pedir('GET', '/api/gestion/proyeccion', { token: tokenLogistica });
+  assert.equal(proy.datos.palabra.actual.id, primera.id);
+  assert.equal(proy.datos.palabra.siguientes[0].id, segunda.id);
+
+  // El 13 se arrepiente y sale de la fila
+  assert.equal((await pedir('DELETE', '/api/palabra', { token: token13 })).estado, 200);
+  assert.equal((await pedir('DELETE', '/api/palabra', { token: token13 })).estado, 409);
+  assert.equal((await pedir('POST', `/api/gestion/palabra/${segunda.id}/turno`, { token: tokenLogistica })).estado, 409);
+  assert.equal((await pedir('POST', `/api/gestion/palabra/${primera.id}/terminar`, { token: tokenLogistica })).estado, 200);
+  const fin = await pedir('GET', '/api/palabra', { token: tokenLogistica });
+  assert.equal(fin.datos.actual, null);
+  assert.equal(fin.datos.fila.length, 0);
+  assert.equal(fin.datos.terminadas.length, 1);
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('Intervenciones') && acta.includes('Presupuesto de pintura'));
+});
+
+test('elección de varios cargos: cada local marca hasta N y quedan elegidos los N con más coeficiente', async () => {
+  const candidatos = ['Ana', 'Luis', 'Marta', 'Jorge', 'Sofía'];
+  const muchos = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: 'Consejo', opciones: candidatos, mayoria: 'eleccion', cupos: 6 },
+  });
+  assert.equal(muchos.estado, 400);
+  const simple = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Simple?', mayoria: 'simple', cupos: 3 },
+  });
+  assert.equal(simple.datos.pregunta.cupos, 1);
+  await pedir('DELETE', `/api/gestion/preguntas/${simple.datos.pregunta.id}`, { token: tokenLogistica });
+
+  const creada = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica,
+    cuerpo: { texto: 'Elección del consejo de administración', opciones: candidatos, mayoria: 'eleccion', cupos: 3, abrir: true },
+  });
+  assert.equal(creada.estado, 200, JSON.stringify(creada.datos));
+  const id = creada.datos.pregunta.id;
+  assert.equal(creada.datos.pregunta.cupos, 3);
+  assert.match(creada.datos.pregunta.regla, /3 cargos/);
+
+  assert.equal((await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: id, opciones: [0, 1, 2, 3] } })).estado, 400);
+  assert.equal((await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: id, opciones: [9] } })).estado, 400);
+  const v1 = await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: id, opciones: [0, 1, 2] } });
+  assert.equal(v1.estado, 200, JSON.stringify(v1.datos));
+  assert.equal(v1.datos.texto, 'Ana, Luis, Marta');
+  const v2 = await pedir('POST', '/api/votacion/votar', { token: token13, cuerpo: { pregunta_id: id, opciones: [1, 3, 1] } });
+  assert.deepEqual(v2.datos.seleccion, [1, 3]);
+  const manual = await pedir('POST', `/api/gestion/preguntas/${id}/votos`, { token: tokenLogistica, cuerpo: { numero: '14', opciones: [4] } });
+  assert.equal(manual.estado, 200, JSON.stringify(manual.datos));
+  assert.equal(manual.datos.texto, 'Sofía');
+
+  const actual = await pedir('GET', '/api/votacion/actual', { token: tokenVarios });
+  assert.deepEqual(actual.datos.mi_voto.seleccion, [0, 1, 2]);
+  assert.equal(actual.datos.mi_voto.texto, 'Ana, Luis, Marta');
+
+  const votos = await pedir('GET', `/api/gestion/preguntas/${id}/votos`, { token: tokenLogistica });
+  assert.equal(votos.datos.votos.length, 4); // 9, 10, 13 y 14
+  const r = (await pedir('POST', `/api/gestion/preguntas/${id}/cerrar`, { token: tokenLogistica })).datos.pregunta.resultados;
+  assert.equal(r.votaron_locales, 4);
+  assert.equal(r.opciones[1].votos, 3); // Luis: 9, 10 y 13
+  assert.equal(r.opciones[3].votos, 1);
+  assert.equal(r.cupos, 3);
+  assert.ok(r.ganadores.includes(1));
+  assert.ok(r.ganadores.length <= 3);
+  const ordenados = [...r.opciones].sort((a, b) => b.coeficiente - a.coeficiente);
+  if (!r.empate) assert.deepEqual([...r.ganadores].sort(), ordenados.slice(0, 3).map((o) => o.indice).sort());
+  const csv = await (await fetch(`${base}/api/gestion/informes/votaciones.csv?token=${tokenAdmin}`)).text();
+  assert.ok(csv.includes('Elegidos;'));
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('ELEGIDO'));
+});
+
+test('«Me retiro»: baja el quórum, no puede votar, el resultado cerrado no cambia y puede volver', async () => {
+  const antes = (await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos;
+  const sesion = (await pedir('GET', '/api/sesion', { token: tokenVarios })).datos;
+  const coefVarios = sesion.coeficiente_total;
+
+  // Votación cerrada antes del retiro: guarda quiénes estaban presentes
+  const lista = await pedir('GET', '/api/gestion/preguntas', { token: tokenLogistica });
+  const cerrada = lista.datos.preguntas.find((p) => p.estado === 'cerrada' && p.cupos === 3);
+  assert.equal(cerrada.resultados.presentes_al_cierre, true);
+  const presentesAlCierre = cerrada.resultados.presentes_locales;
+
+  await pedir('POST', '/api/palabra', { token: tokenVarios, cuerpo: {} });
+  const sale = await pedir('POST', '/api/mi-retiro', { token: tokenVarios });
+  assert.equal(sale.estado, 200, JSON.stringify(sale.datos));
+  assert.equal(sale.datos.locales, 2);
+  assert.match(sale.datos.hora, /[ap]\. m\.$/);
+  assert.equal((await pedir('POST', '/api/mi-retiro', { token: tokenVarios })).estado, 409);
+  // Al retirarse sale de la fila para hablar
+  assert.equal((await pedir('GET', '/api/palabra', { token: tokenLogistica })).datos.fila.length, 0);
+  assert.equal((await pedir('GET', '/api/palabra', { token: tokenVarios })).datos.puede_pedir, false);
+
+  const despues = (await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos;
+  assert.equal(despues.locales_presentes, antes.locales_presentes - 2);
+  assert.equal(despues.retirados, antes.retirados + 2);
+  assert.equal(despues.registrados, antes.registrados);
+  assert.ok(Math.abs(despues.coeficiente_presente - (antes.coeficiente_presente - coefVarios)) < 1e-6);
+
+  const s = (await pedir('GET', '/api/sesion', { token: tokenVarios })).datos;
+  assert.ok(s.locales[0].asistencia.salida);
+  assert.equal(s.locales[0].asistencia.presente, false);
+
+  // El resultado ya cerrado no cambia
+  const lista2 = await pedir('GET', '/api/gestion/preguntas', { token: tokenLogistica });
+  assert.equal(lista2.datos.preguntas.find((p) => p.id === cerrada.id).resultados.presentes_locales, presentesAlCierre);
+
+  // No puede votar mientras esté retirado
+  const nueva = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Aprueba el informe de gestión?', abrir: true },
+  });
+  const idNueva = nueva.datos.pregunta.id;
+  const actual = (await pedir('GET', '/api/votacion/actual', { token: tokenVarios })).datos;
+  assert.equal(actual.puede_votar, false);
+  assert.match(actual.motivo, /retiraste/);
+  assert.equal((await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: idNueva, opcion: 0 } })).estado, 409);
+  const manual = await pedir('POST', `/api/gestion/preguntas/${idNueva}/votos`, { token: tokenLogistica, cuerpo: { numero: '9', opcion: 0 } });
+  assert.equal(manual.estado, 409);
+  assert.match(manual.datos.error, /se retiró/);
+  const abierta = (await pedir('GET', '/api/votacion/actual', { token: tokenLogistica })).datos.pregunta;
+  assert.equal(abierta.resultados.presentes_locales, despues.locales_presentes);
+
+  // Vuelve a ingresar: queda presente otra vez y puede votar
+  const vuelve = await pedir('POST', '/api/mi-asistencia', { token: tokenVarios });
+  assert.equal(vuelve.estado, 200);
+  assert.equal(vuelve.datos.asistencia_nueva, true);
+  assert.equal((await pedir('GET', '/api/quorum', { token: tokenAdmin })).datos.locales_presentes, antes.locales_presentes);
+  assert.equal((await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: idNueva, opcion: 0 } })).estado, 200);
+  await pedir('POST', `/api/gestion/preguntas/${idNueva}/cerrar`, { token: tokenLogistica });
+
+  // Logística marca la salida de un local y la deshace
+  const asis = (await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).datos.asistencias;
+  const del13 = asis.find((a) => a.numero === '13');
+  assert.equal((await pedir('POST', `/api/admin/asistencias/${del13.id}/salida`, { token: token13 })).estado, 403);
+  assert.equal((await pedir('POST', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 200);
+  assert.equal((await pedir('POST', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 409);
+  const conSalida = (await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).datos.asistencias.find((a) => a.numero === '13');
+  assert.match(conSalida.salida, /[ap]\. m\.$/);
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('Se retiraron') && acta.includes('<th>Salida</th>'));
+  const csv = await (await fetch(`${base}/api/admin/informes/asistencia.csv?token=${tokenAdmin}`)).text();
+  assert.ok(csv.includes('Hora de salida'));
+  // Si llega de nuevo y lo registran, queda presente
+  const reg = await pedir('POST', '/api/admin/asistencias', { token: tokenLogistica, cuerpo: { numero: '13', tipo: 'propietario' } });
+  assert.equal(reg.estado, 200, JSON.stringify(reg.datos));
+  assert.equal(reg.datos.reingreso, true);
+  assert.equal(reg.datos.asistencia.salida, null);
+  assert.equal((await pedir('POST', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 200);
+  assert.equal((await pedir('DELETE', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 200);
+  assert.equal((await pedir('DELETE', `/api/admin/asistencias/${del13.id}/salida`, { token: tokenLogistica })).estado, 409);
+});
+
+test('el respaldo incluye intervenciones, retiros y elecciones', async () => {
+  const r = await fetch(`${base}/api/admin/respaldo?token=${tokenAdmin}`);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-disposition'), /respaldo-asamblea-\d{8}-\d{4}\.json/);
+  const datos = await r.json();
+  assert.ok(datos.tablas.intervenciones.length >= 3);
+  assert.ok(datos.tablas.votos.some((v) => Array.isArray(v.seleccion)));
+  assert.ok(datos.tablas.asambleas.some((a) => a.presidente_nombre === 'Rosa Elena Díaz'));
+  const carga = await pedir('POST', '/api/admin/respaldo/importar', { token: tokenAdmin, cuerpo: { confirmacion: 'BORRAR', respaldo: datos } });
+  assert.equal(carga.estado, 200, JSON.stringify(carga.datos));
+  const otra = await (await fetch(`${base}/api/admin/respaldo?token=${tokenAdmin}`)).json();
+  assert.deepEqual(otra.tablas.intervenciones, datos.tablas.intervenciones);
+  assert.deepEqual(otra.tablas.votos, datos.tablas.votos);
+  assert.deepEqual(otra.tablas.asistencias, datos.tablas.asistencias);
 });

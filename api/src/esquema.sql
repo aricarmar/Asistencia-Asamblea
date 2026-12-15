@@ -103,3 +103,40 @@ CREATE TABLE IF NOT EXISTS configuracion (
   valor  TEXT        NOT NULL
 );
 DELETE FROM configuracion WHERE clave = 'exigir_pin';
+
+-- Las fechas por defecto van en hora de Colombia.
+ALTER TABLE asambleas ALTER COLUMN fecha SET DEFAULT ((now() AT TIME ZONE 'America/Bogota')::date);
+
+-- Presidente y secretario de la asamblea (firman el acta).
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS presidente_nombre VARCHAR(150);
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS presidente_cedula VARCHAR(20);
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS secretario_nombre VARCHAR(150);
+ALTER TABLE asambleas ADD COLUMN IF NOT EXISTS secretario_cedula VARCHAR(20);
+
+-- «Me retiro»: hora de salida de cada local (si vuelve, se borra y queda presente otra vez).
+ALTER TABLE asistencias ADD COLUMN IF NOT EXISTS hora_salida TIMESTAMPTZ;
+ALTER TABLE asistencias ADD COLUMN IF NOT EXISTS salida_por VARCHAR(20);
+
+-- Elección de varios cargos: cuántas personas se eligen y por quiénes votó cada local.
+ALTER TABLE preguntas ADD COLUMN IF NOT EXISTS cupos INT NOT NULL DEFAULT 1;
+ALTER TABLE votos ADD COLUMN IF NOT EXISTS seleccion JSONB;
+-- Locales y coeficiente presentes en el momento en que se cerró la votación.
+ALTER TABLE preguntas ADD COLUMN IF NOT EXISTS presentes_locales INT;
+ALTER TABLE preguntas ADD COLUMN IF NOT EXISTS presentes_coeficiente NUMERIC(12,6);
+
+-- Pedir la palabra: fila de intervenciones.
+CREATE TABLE IF NOT EXISTS intervenciones (
+  id            SERIAL PRIMARY KEY,
+  asamblea_id   INT          NOT NULL REFERENCES asambleas(id) ON DELETE CASCADE,
+  local_id      INT          NOT NULL REFERENCES locales(id),
+  locales_texto VARCHAR(200) NOT NULL,
+  nombre        VARCHAR(150) NOT NULL,
+  tema          VARCHAR(200),
+  estado        VARCHAR(12)  NOT NULL DEFAULT 'esperando' CHECK (estado IN ('esperando', 'hablando', 'terminada', 'cancelada')),
+  pedida_en     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+  inicio_en     TIMESTAMPTZ,
+  fin_en        TIMESTAMPTZ,
+  termina_en    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS intervenciones_asamblea ON intervenciones (asamblea_id);
+CREATE UNIQUE INDEX IF NOT EXISTS intervenciones_una_hablando ON intervenciones (asamblea_id) WHERE estado = 'hablando';

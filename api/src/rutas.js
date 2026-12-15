@@ -14,9 +14,11 @@ const {
   csvCampo,
   escaparHtml,
   fechaColombia,
+  ZONA,
+  horaSql,
+  ahoraColombia,
 } = require('./utilidades');
 
-const ZONA = process.env.ZONA_HORARIA || 'America/Bogota';
 const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Centro Comercial';
 const ROLES_ASISTENTE = ['propietario', 'apoderado'];
 
@@ -24,12 +26,13 @@ const CAMPOS_LOCAL = `l.id, l.numero, l.coeficiente::float8 AS coeficiente, l.pr
   l.apoderado_nombre, l.apoderado_cedula, l.apoderado_registrado_por, l.activo`;
 
 const CAMPOS_ASAMBLEA = `id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado,
-  to_char(abierta_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_apertura,
-  to_char(cerrada_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_cierre, orden_dia, punto_actual`;
+  ${horaSql('abierta_en')} AS hora_apertura,
+  ${horaSql('cerrada_en')} AS hora_cierre, orden_dia, punto_actual,
+  presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula`;
 
 const CAMPOS_ASISTENCIA = `a.id, a.asamblea_id, a.local_id, a.tipo, a.asistente_nombre, a.asistente_cedula,
   a.coeficiente::float8 AS coeficiente, a.registrado_por, a.hora_ingreso,
-  to_char(a.hora_ingreso AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora`;
+  ${horaSql('a.hora_ingreso')} AS hora, a.hora_salida, ${horaSql('a.hora_salida')} AS salida, a.salida_por`;
 
 const ORDEN_NATURAL = `NULLIF(regexp_replace(l.numero, '\\D', '', 'g'), '')::numeric NULLS LAST, l.numero`;
 
@@ -45,6 +48,9 @@ function presentarAsistencia(a, completo) {
     coeficiente: a.coeficiente,
     hora: a.hora,
     registrado_por: a.registrado_por,
+    // Hora en que se retiró (null si sigue presente).
+    salida: a.salida || null,
+    presente: !a.salida,
   };
 }
 
@@ -139,11 +145,21 @@ async function registrarAsistencia(bd, { asamblea, local, tipo, nombre, cedula, 
   }
   if (reemplazar) {
     await bd.query(
-      `UPDATE asistencias SET tipo = $3, asistente_nombre = $4, asistente_cedula = $5, registrado_por = $6
+      `UPDATE asistencias SET tipo = $3, asistente_nombre = $4, asistente_cedula = $5, registrado_por = $6,
+         hora_salida = NULL, salida_por = NULL
        WHERE asamblea_id = $1 AND local_id = $2`,
       [asamblea.id, local.id, tipo, nombre, cedula, registradoPor]
     );
     return { nueva: true, asistencia: await asistenciaDeLocal(asamblea.id, local.id, bd) };
+  }
+  // Si se había retirado y vuelve a entrar, queda presente otra vez (conserva la hora de llegada).
+  const reingreso = await bd.query(
+    `UPDATE asistencias SET hora_salida = NULL, salida_por = NULL
+     WHERE asamblea_id = $1 AND local_id = $2 AND hora_salida IS NOT NULL RETURNING id`,
+    [asamblea.id, local.id]
+  );
+  if (reingreso.rows[0]) {
+    return { nueva: true, reingreso: true, asistencia: await asistenciaDeLocal(asamblea.id, local.id, bd) };
   }
   return { nueva: false, asistencia: await asistenciaDeLocal(asamblea.id, local.id, bd) };
 }
@@ -152,12 +168,16 @@ async function calcularQuorum(asamblea) {
   const totales = await consulta(
     'SELECT COUNT(*)::int AS locales, COALESCE(SUM(coeficiente), 0)::float8 AS coeficiente FROM locales WHERE activo'
   );
-  let presentes = { locales: 0, coeficiente: 0, propietarios: 0, apoderados: 0 };
+  let presentes = { locales: 0, coeficiente: 0, propietarios: 0, apoderados: 0, retirados: 0, registrados: 0 };
   if (asamblea) {
+    // Solo cuentan los que siguen en la asamblea (los que se retiraron no suman).
     const { rows } = await consulta(
-      `SELECT COUNT(*)::int AS locales, COALESCE(SUM(coeficiente), 0)::float8 AS coeficiente,
-              COUNT(*) FILTER (WHERE tipo = 'propietario')::int AS propietarios,
-              COUNT(*) FILTER (WHERE tipo = 'apoderado')::int AS apoderados
+      `SELECT COUNT(*) FILTER (WHERE hora_salida IS NULL)::int AS locales,
+              COALESCE(SUM(coeficiente) FILTER (WHERE hora_salida IS NULL), 0)::float8 AS coeficiente,
+              COUNT(*) FILTER (WHERE tipo = 'propietario' AND hora_salida IS NULL)::int AS propietarios,
+              COUNT(*) FILTER (WHERE tipo = 'apoderado' AND hora_salida IS NULL)::int AS apoderados,
+              COUNT(*) FILTER (WHERE hora_salida IS NOT NULL)::int AS retirados,
+              COUNT(*)::int AS registrados
        FROM asistencias WHERE asamblea_id = $1`,
       [asamblea.id]
     );
@@ -172,6 +192,8 @@ async function calcularQuorum(asamblea) {
     locales_presentes: presentes.locales,
     propietarios: presentes.propietarios,
     apoderados: presentes.apoderados,
+    retirados: presentes.retirados,
+    registrados: presentes.registrados,
     coeficiente_presente: Number(presentes.coeficiente.toFixed(6)),
     porcentaje: Number(porcentaje.toFixed(2)),
     hay_quorum: porcentaje > 50,
@@ -230,7 +252,9 @@ function presentarLocalPublico(local, asistencia) {
     apoderado: null,
     tiene_apoderado: Boolean(local.apoderado_nombre),
     activo: local.activo,
-    asistencia: asistencia ? { id: asistencia.id, tipo: asistencia.tipo, hora: asistencia.hora } : null,
+    asistencia: asistencia
+      ? { id: asistencia.id, tipo: asistencia.tipo, hora: asistencia.hora, salida: asistencia.salida || null }
+      : null,
   };
 }
 
@@ -453,7 +477,7 @@ async function listarLocales({ consultaUrl }) {
   const { rows } = await consulta(
     `SELECT ${CAMPOS_LOCAL}, a.id AS asistencia_id, a.tipo, a.asistente_nombre, a.asistente_cedula,
             a.coeficiente::float8 AS asistencia_coeficiente, a.registrado_por,
-            to_char(a.hora_ingreso AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora
+            ${horaSql('a.hora_ingreso')} AS hora, ${horaSql('a.hora_salida')} AS salida
      FROM locales l
      LEFT JOIN asistencias a ON a.local_id = l.id AND a.asamblea_id = $1
      WHERE ${filtro}
@@ -736,12 +760,12 @@ async function registrarAsistenciaAdmin({ cuerpo }) {
     return { local, registro };
   });
   const { local, registro } = resultado;
-  if (!registro.nueva) {
+  if (!registro.nueva && !registro.reingreso) {
     const a = registro.asistencia;
     throw new ErrorApi(409, `El local ${local.numero} ya está registrado a las ${a.hora} (${a.tipo}: ${a.asistente_nombre}).`);
   }
   tiempoReal.avisar('asistencia', { local: local.numero });
-  return { asistencia: { ...presentarAsistencia(registro.asistencia, true), numero: local.numero } };
+  return { asistencia: { ...presentarAsistencia(registro.asistencia, true), numero: local.numero }, reingreso: Boolean(registro.reingreso) };
 }
 
 async function borrarAsistencia({ parametros }) {
@@ -749,6 +773,73 @@ async function borrarAsistencia({ parametros }) {
   if (!rowCount) throw new ErrorApi(404, 'Ese registro de asistencia no existe.');
   tiempoReal.avisar('asistencia');
   return { ok: true };
+}
+
+// «Me retiro»: el propietario o apoderado sale de la asamblea (todos los locales de su sesión).
+async function retirarme({ sesion }) {
+  if (!ROLES_ASISTENTE.includes(sesion.rol)) throw new ErrorApi(403, 'Esta opción es para propietarios y apoderados.');
+  const asamblea = await asambleaAbierta();
+  if (!asamblea) throw new ErrorApi(409, 'No hay una asamblea abierta.');
+  const ids = localesDeSesion(sesion).map((l) => l.id);
+  const { rows } = await consulta(
+    `UPDATE asistencias SET hora_salida = now(), salida_por = 'asistente'
+     WHERE asamblea_id = $1 AND local_id = ANY($2::int[]) AND hora_salida IS NULL RETURNING id`,
+    [asamblea.id, ids]
+  );
+  if (!rows.length) throw new ErrorApi(409, 'No tienes asistencia activa en esta asamblea.');
+  // Si estaba en la fila para hablar, sale de la fila.
+  await consulta(
+    `UPDATE intervenciones SET estado = 'cancelada', fin_en = now()
+     WHERE asamblea_id = $1 AND local_id = ANY($2::int[]) AND estado = 'esperando'`,
+    [asamblea.id, ids]
+  );
+  tiempoReal.avisar('asistencia');
+  tiempoReal.avisar('palabra');
+  const hora = await consulta(`SELECT ${horaSql('now()')} AS hora`);
+  return { ok: true, locales: rows.length, hora: hora.rows[0].hora };
+}
+
+// Logística o la administradora marcan la salida de un local (o la deshacen si vuelve).
+async function marcarSalida({ parametros }) {
+  const { rows } = await consulta(
+    `UPDATE asistencias SET hora_salida = now(), salida_por = 'logistica' WHERE id = $1 AND hora_salida IS NULL RETURNING id`,
+    [Number(parametros.id)]
+  );
+  if (!rows[0]) throw new ErrorApi(409, 'Ese registro no existe o ya tiene salida.');
+  tiempoReal.avisar('asistencia');
+  return { ok: true };
+}
+
+async function deshacerSalida({ parametros }) {
+  const { rows } = await consulta(
+    'UPDATE asistencias SET hora_salida = NULL, salida_por = NULL WHERE id = $1 AND hora_salida IS NOT NULL RETURNING id',
+    [Number(parametros.id)]
+  );
+  if (!rows[0]) throw new ErrorApi(409, 'Ese local no tiene salida marcada.');
+  tiempoReal.avisar('asistencia');
+  return { ok: true };
+}
+
+// Presidente y secretario de la asamblea (salen en el acta para firmar).
+async function guardarDignatarios({ parametros, cuerpo }) {
+  const id = Number(parametros.id);
+  const limpiar = (n, c, cargo) => {
+    const nombre = normalizarNombre(n) || null;
+    const cedula = normalizarCedula(c) || null;
+    if (cedula && !nombre) throw new ErrorApi(400, `Escribe el nombre del ${cargo}.`);
+    if (nombre && nombre.length > 150) throw new ErrorApi(400, `El nombre del ${cargo} es demasiado largo.`);
+    return [nombre, cedula];
+  };
+  const [pn, pc] = limpiar(cuerpo.presidente_nombre, cuerpo.presidente_cedula, 'presidente');
+  const [sn, sc] = limpiar(cuerpo.secretario_nombre, cuerpo.secretario_cedula, 'secretario');
+  const { rowCount } = await consulta(
+    `UPDATE asambleas SET presidente_nombre = $2, presidente_cedula = $3, secretario_nombre = $4, secretario_cedula = $5
+     WHERE id = $1`,
+    [id, pn, pc, sn, sc]
+  );
+  if (!rowCount) throw new ErrorApi(404, 'Esa asamblea no existe.');
+  tiempoReal.avisar('asamblea');
+  return { asamblea: await asambleaElegida(id) };
 }
 
 async function datosInforme(asambleaId) {
@@ -776,13 +867,16 @@ async function exportarCsv({ consultaUrl }) {
     [COPROPIEDAD].map(csvCampo).join(';'),
     ['Asamblea', asamblea.nombre].map(csvCampo).join(';'),
     ['Fecha', fechaColombia(asamblea.fecha)].map(csvCampo).join(';'),
-    ['Quórum (%)', dec(quorum.porcentaje)].map(csvCampo).join(';'),
+    ['Presidente de la asamblea', asamblea.presidente_nombre || ''].map(csvCampo).join(';'),
+    ['Secretario de la asamblea', asamblea.secretario_nombre || ''].map(csvCampo).join(';'),
+    ['Quórum actual (%)', dec(quorum.porcentaje)].map(csvCampo).join(';'),
+    ['Generado', `${ahoraColombia().fecha} ${ahoraColombia().hora} (hora de Colombia)`].map(csvCampo).join(';'),
     '',
     ['Local', 'Coeficiente', 'Propietario', 'Cédula propietario', 'Asistió', 'Asiste como', 'Nombre de quien asiste',
-      'Cédula de quien asiste', 'Hora', 'Registrado por'].map(csvCampo).join(';'),
+      'Cédula de quien asiste', 'Hora de llegada', 'Hora de salida', 'Registrado por'].map(csvCampo).join(';'),
     ...filas.map((f) => [
       f.numero, dec(f.coeficiente_local), f.propietario_nombre, f.propietario_cedula,
-      f.id ? 'Sí' : 'No', tipoTexto(f.tipo), f.asistente_nombre || '', f.asistente_cedula || '', f.hora || '',
+      f.id ? 'Sí' : 'No', tipoTexto(f.tipo), f.asistente_nombre || '', f.asistente_cedula || '', f.hora || '', f.salida || '',
       f.registrado_por === 'administradora' ? 'Administradora' : f.registrado_por ? 'App' : '',
     ].map(csvCampo).join(';')),
   ];
@@ -799,6 +893,8 @@ async function exportarCsv({ consultaUrl }) {
 async function actaHtml({ consultaUrl }) {
   const { asamblea, quorum, filas } = await datosInforme(consultaUrl.get('asamblea_id'));
   const votacionesHtml = await require('./votaciones').htmlVotaciones(asamblea.id);
+  const intervencionesHtml = await require('./palabra').htmlIntervenciones(asamblea.id);
+  const generado = ahoraColombia();
   const admin = await consulta("SELECT nombre FROM administradores WHERE rol = 'administradora' ORDER BY id LIMIT 1");
   const nombreAdmin = admin.rows[0] ? admin.rows[0].nombre : '';
   const e = escaparHtml;
@@ -806,7 +902,17 @@ async function actaHtml({ consultaUrl }) {
   const filasHtml = asistentes.map((f, i) => `
       <tr><td>${i + 1}</td><td>${e(f.numero)}</td><td class="n">${e(String(f.coeficiente).replace('.', ','))}</td>
       <td>${e(f.tipo === 'apoderado' ? 'Apoderado' : 'Propietario')}</td><td>${e(f.asistente_nombre)}</td>
-      <td>${e(f.asistente_cedula)}</td><td>${e(f.hora)}</td><td class="firma"></td></tr>`).join('');
+      <td>${e(f.asistente_cedula)}</td><td>${e(f.hora)}</td><td>${e(f.salida || '')}</td><td class="firma"></td></tr>`).join('');
+  const firma = (nombre, cedula, cargo) => `<div class="firma-admin"><div class="linea"></div>${nombre ? e(nombre) : '&nbsp;'}<br>
+    <span>${cedula ? `C.C. ${e(cedula)} · ` : ''}${e(cargo)}</span></div>`;
+  const firmas = `<div class="firmas">
+    ${firma(asamblea.presidente_nombre, asamblea.presidente_cedula, 'Presidente de la asamblea')}
+    ${firma(asamblea.secretario_nombre, asamblea.secretario_cedula, 'Secretario de la asamblea')}
+    ${firma(nombreAdmin, null, `Administradora · ${COPROPIEDAD}`)}
+  </div>`;
+  const dignatarios = asamblea.presidente_nombre || asamblea.secretario_nombre
+    ? `<div class="sub">${asamblea.presidente_nombre ? `Presidente: <b>${e(asamblea.presidente_nombre)}</b>` : ''}${asamblea.presidente_nombre && asamblea.secretario_nombre ? ' · ' : ''}${asamblea.secretario_nombre ? `Secretario: <b>${e(asamblea.secretario_nombre)}</b>` : ''}</div>`
+    : '';
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Acta de asistencia – ${e(asamblea.nombre)}</title>
@@ -825,25 +931,32 @@ async function actaHtml({ consultaUrl }) {
   tr.gana td{font-weight:bold;background:#F1F8E9}
   .si,.no{display:inline-block;margin:4px 0 8px;padding:4px 12px;border-radius:12px;font-weight:bold}
   .si{background:#E6F4D7;color:#2F7D32} .no{background:#FDE2E2;color:#D93A3A} .si span,.no span{font-weight:normal;color:#555;font-size:12px}
-  .firma-admin{margin-top:60px;width:320px;text-align:center;font-weight:bold}
+  .firmas{display:flex;flex-wrap:wrap;gap:28px 40px;margin-top:20px}
+  .firma-admin{margin-top:50px;width:280px;text-align:center;font-weight:bold}
+  .pie{margin-top:30px;color:#777;font-size:11px}
   .firma-admin .linea{border-top:1px solid #333;margin-bottom:6px} .firma-admin span{font-weight:normal;color:#555;font-size:12px}
   @media print{.boton{display:none} body{margin:10mm}}
 </style></head><body>
 <button class="boton" onclick="window.print()">Imprimir o guardar como PDF</button>
 <div class="marca">${e(COPROPIEDAD)}</div>
 <h1>Acta de asistencia – ${e(asamblea.nombre)}</h1>
-<div class="sub">Fecha: ${e(fechaColombia(asamblea.fecha))}${asamblea.hora_apertura ? ` · Apertura: ${e(asamblea.hora_apertura)}` : ''}${asamblea.hora_cierre ? ` · Cierre: ${e(asamblea.hora_cierre)}` : ''}</div>
+<div class="sub">Fecha: ${e(fechaColombia(asamblea.fecha))}${asamblea.hora_apertura ? ` · Apertura: ${e(asamblea.hora_apertura)}` : ''}${asamblea.hora_cierre ? ` · Cierre: ${e(asamblea.hora_cierre)}` : ''} · Hora de Colombia</div>
+${dignatarios}
 <div class="res">
   <div>Quórum<b>${e(String(quorum.porcentaje).replace('.', ','))} %</b></div>
   <div>Locales presentes<b>${quorum.locales_presentes} de ${quorum.total_locales}</b></div>
+  <div>Asistieron en total<b>${quorum.registrados}</b></div>
+  <div>Se retiraron<b>${quorum.retirados}</b></div>
   <div>Propietarios<b>${quorum.propietarios}</b></div>
   <div>Apoderados<b>${quorum.apoderados}</b></div>
   <div>Estado<b>${quorum.hay_quorum ? 'Hay quórum' : 'Sin quórum'}</b></div>
 </div>
-<table><thead><tr><th>#</th><th>Local</th><th>Coeficiente</th><th>Asiste como</th><th>Nombre</th><th>Cédula</th><th>Hora</th><th>Firma</th></tr></thead>
-<tbody>${filasHtml || '<tr><td colspan="8">Sin asistentes registrados.</td></tr>'}</tbody></table>
+<table><thead><tr><th>#</th><th>Local</th><th>Coeficiente</th><th>Asiste como</th><th>Nombre</th><th>Cédula</th><th>Llegada</th><th>Salida</th><th>Firma</th></tr></thead>
+<tbody>${filasHtml || '<tr><td colspan="9">Sin asistentes registrados.</td></tr>'}</tbody></table>
 ${votacionesHtml}
-<div class="firma-admin"><div class="linea"></div>${e(nombreAdmin)}<br><span>Administradora · ${e(COPROPIEDAD)}</span></div>
+${intervencionesHtml}
+${firmas}
+<div class="pie">Acta generada el ${e(generado.fecha)} a las ${e(generado.hora)} (hora de Colombia).</div>
 </body></html>`;
   return { __crudo: true, tipo: 'text/html; charset=utf-8', cuerpo: html };
 }
@@ -903,6 +1016,7 @@ const rutas = [
 
   ['GET', '/api/sesion', miSesion, 'sesion'],
   ['POST', '/api/mi-asistencia', registrarMiAsistencia, 'sesion'],
+  ['POST', '/api/mi-retiro', retirarme, 'sesion'],
   ['GET', '/api/quorum', verQuorum, 'sesion'],
   ['GET', '/api/locales/:numero', buscarLocal, 'sesion'],
 
@@ -926,6 +1040,9 @@ const rutas = [
   ['GET', '/api/admin/asistencias', listarAsistencias, 'gestion'],
   ['POST', '/api/admin/asistencias', registrarAsistenciaAdmin, 'gestion'],
   ['DELETE', '/api/admin/asistencias/:id', borrarAsistencia, 'gestion'],
+  ['POST', '/api/admin/asistencias/:id/salida', marcarSalida, 'gestion'],
+  ['DELETE', '/api/admin/asistencias/:id/salida', deshacerSalida, 'gestion'],
+  ['PUT', '/api/gestion/asambleas/:id/dignatarios', guardarDignatarios, 'gestion'],
   ['GET', '/api/admin/informes/asistencia.csv', exportarCsv, 'gestion'],
   ['GET', '/api/admin/informes/acta', actaHtml, 'gestion'],
 

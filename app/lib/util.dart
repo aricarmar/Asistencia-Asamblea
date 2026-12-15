@@ -12,6 +12,15 @@ String decimal(num? valor, {int decimales = 4}) {
   return t.replaceAll('.', ',');
 }
 
+/// Fecha y hora de Colombia (UTC-5, sin horario de verano), aunque el equipo tenga otra zona.
+DateTime ahoraColombia() => DateTime.now().toUtc().subtract(const Duration(hours: 5));
+
+/// Segundos -> "2:05"
+String minutosTexto(int segundos) {
+  final s = segundos < 0 ? 0 : segundos;
+  return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}
+
 /// "2026-11-28" -> "28/11/2026"
 String fechaBonita(String fecha) {
   final p = fecha.split('-');

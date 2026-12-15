@@ -70,6 +70,31 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
     }
   }
 
+  /// Marca que el local se fue (ya no cuenta para el quórum) o que volvió.
+  Future<void> _salida(Asistencia a) async {
+    final volvio = a.retirado;
+    final ok = await confirmar(
+      context,
+      titulo: volvio ? 'Volvió a la asamblea' : 'Marcar salida',
+      mensaje: volvio
+          ? '¿El local ${a.numero} (${a.nombre}) volvió? Queda presente otra vez y puede votar.'
+          : '¿El local ${a.numero} (${a.nombre}) se retiró? Deja de contar para el quórum y no puede votar.',
+      accion: volvio ? 'Sí, volvió' : 'Marcar salida',
+    );
+    if (!ok) return;
+    try {
+      if (volvio) {
+        await Api.i.delete('/api/admin/asistencias/${a.id}/salida');
+      } else {
+        await Api.i.post('/api/admin/asistencias/${a.id}/salida');
+      }
+      if (mounted) mostrarMensaje(context, volvio ? 'Local ${a.numero} presente otra vez.' : 'Salida del local ${a.numero} registrada.');
+      _cargar();
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_cargado && _error != null) return ErrorReintentar(mensaje: _error!, alReintentar: _cargar);
@@ -92,7 +117,9 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
                 a.nombre.toLowerCase().contains(f) ||
                 a.cedula.contains(f))
             .toList();
-    final coeficiente = _lista.fold<double>(0, (s, a) => s + a.coeficiente);
+    final presentes = _lista.where((a) => !a.retirado).toList();
+    final retirados = _lista.length - presentes.length;
+    final coeficiente = presentes.fold<double>(0, (s, a) => s + a.coeficiente);
 
     return Scaffold(
       floatingActionButton: asamblea.abierta
@@ -115,7 +142,8 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
                   Text(asamblea.nombre, style: Theme.of(context).textTheme.titleLarge),
                   Text(
                     '${fechaBonita(asamblea.fecha)} · ${asamblea.estadoTexto} · '
-                    '${_lista.length} locales · ${decimal(coeficiente)} % del coeficiente',
+                    '${presentes.length} locales presentes · ${decimal(coeficiente)} % del coeficiente'
+                    '${retirados > 0 ? ' · $retirados se retiraron' : ''}',
                     style: TextStyle(color: colores.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
@@ -162,21 +190,38 @@ class _AsistenciaPestanaState extends State<AsistenciaPestana> with RefrescoEnVi
                     ),
                   ...visibles.map(
                     (a) => Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: a.esApoderado ? colores.tertiaryContainer : colores.primaryContainer,
-                          child: Text(a.numero ?? '', style: const TextStyle(fontSize: 12)),
-                        ),
-                        title: Text(a.nombre),
-                        subtitle: Text(
-                          '${a.tipoTexto} · C.C. ${a.cedula}\n'
-                          'Local ${a.numero} · Coef. ${decimal(a.coeficiente)} % · ${a.hora} · ${a.origenTexto}',
-                        ),
-                        isThreeLine: true,
-                        trailing: IconButton(
-                          tooltip: 'Quitar',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _borrar(a),
+                      child: Opacity(
+                        opacity: a.retirado ? 0.6 : 1,
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: a.retirado
+                                ? colores.surfaceContainerHighest
+                                : (a.esApoderado ? colores.tertiaryContainer : colores.primaryContainer),
+                            child: Text(a.numero ?? '', style: const TextStyle(fontSize: 12)),
+                          ),
+                          title: Text(a.nombre),
+                          subtitle: Text(
+                            '${a.tipoTexto} · C.C. ${a.cedula}\n'
+                            'Local ${a.numero} · Coef. ${decimal(a.coeficiente)} % · Llegó ${a.hora} · ${a.origenTexto}'
+                            '${a.retirado ? '\nSe retiró a las ${a.salida}' : ''}',
+                          ),
+                          isThreeLine: true,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (asamblea.abierta)
+                                IconButton(
+                                  tooltip: a.retirado ? 'Volvió (reingreso)' : 'Marcar salida',
+                                  icon: Icon(a.retirado ? Icons.login : Icons.logout),
+                                  onPressed: () => _salida(a),
+                                ),
+                              IconButton(
+                                tooltip: 'Quitar',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => _borrar(a),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

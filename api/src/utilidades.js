@@ -87,6 +87,27 @@ function escaparHtml(valor) {
   return String(valor ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Zona horaria de Colombia (UTC-5, sin horario de verano).
+const ZONA = process.env.ZONA_HORARIA || 'America/Bogota';
+
+// Expresión SQL que muestra una hora como en Colombia: "3:45 p. m."
+function horaSql(expresion) {
+  return `replace(replace(to_char(${expresion} AT TIME ZONE '${ZONA}', 'FMHH12:MI AM'), 'AM', 'a. m.'), 'PM', 'p. m.')`;
+}
+
+// Fecha y hora actual de Colombia: { fecha: "14/12/2026", hora: "9:07 p. m.", compacta: "202612142107" }
+function ahoraColombia() {
+  const d = new Date(Date.now() - 5 * 3600 * 1000);
+  const dos = (n) => String(n).padStart(2, '0');
+  const h = d.getUTCHours();
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return {
+    fecha: `${dos(d.getUTCDate())}/${dos(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`,
+    hora: `${h12}:${dos(d.getUTCMinutes())} ${h < 12 ? 'a. m.' : 'p. m.'}`,
+    compacta: `${d.getUTCFullYear()}${dos(d.getUTCMonth() + 1)}${dos(d.getUTCDate())}-${dos(h)}${dos(d.getUTCMinutes())}`,
+  };
+}
+
 // "2026-11-28" -> "28/11/2026"
 function fechaColombia(fecha) {
   const p = String(fecha || '').split('-');
@@ -94,6 +115,9 @@ function fechaColombia(fecha) {
 }
 
 module.exports = {
+  ZONA,
+  horaSql,
+  ahoraColombia,
   fechaColombia,
   ErrorApi,
   normalizarNumero,

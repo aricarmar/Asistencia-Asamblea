@@ -9,6 +9,8 @@ import '../salir.dart';
 import 'asambleas_tab.dart';
 import 'asistencia_tab.dart';
 import 'compartir.dart';
+import 'dignatarios.dart';
+import 'palabra_tab.dart';
 import 'proyeccion.dart';
 import 'locales_tab.dart';
 import 'quorum_tab.dart';
@@ -34,6 +36,7 @@ const _quorum = _Destino('quorum', 'Quórum', Icons.pie_chart_outline, Icons.pie
 const _consultar = _Destino('consultar', 'Consultar', Icons.search, Icons.manage_search);
 const _asistencia = _Destino('asistencia', 'Asistencia', Icons.fact_check_outlined, Icons.fact_check);
 const _votaciones = _Destino('votaciones', 'Votaciones', Icons.how_to_vote_outlined, Icons.how_to_vote);
+const _palabra = _Destino('palabra', 'Palabra', Icons.record_voice_over_outlined, Icons.record_voice_over);
 const _locales = _Destino('locales', 'Locales', Icons.storefront_outlined, Icons.storefront);
 const _asambleas = _Destino('asambleas', 'Asambleas', Icons.event_outlined, Icons.event);
 
@@ -47,8 +50,8 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     super.initState();
     TiempoReal.i.iniciar();
     _destinos = Api.i.esAdmin
-        ? const [_quorum, _consultar, _asistencia, _votaciones, _locales, _asambleas]
-        : const [_quorum, _consultar, _asistencia, _votaciones];
+        ? const [_quorum, _consultar, _asistencia, _votaciones, _palabra, _locales, _asambleas]
+        : const [_quorum, _consultar, _asistencia, _votaciones, _palabra];
   }
 
   void _ir(String clave) {
@@ -66,6 +69,8 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
         return const AsistenciaPestana();
       case 'votaciones':
         return const VotacionesPestana();
+      case 'palabra':
+        return const PalabraGestionPestana();
       case 'locales':
         return const LocalesPestana();
       default:
@@ -239,6 +244,9 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
       case 'configuracion':
         _configuracion();
         break;
+      case 'dignatarios':
+        editarDignatariosActual(context);
+        break;
       case 'compartir':
         Navigator.push(context, MaterialPageRoute(builder: (_) => const CompartirPantalla()));
         break;
@@ -305,6 +313,10 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
               const PopupMenuItem(
                 value: 'proyectar',
                 child: ListTile(leading: Icon(Icons.tv), title: Text('Pantalla para proyectar'), contentPadding: EdgeInsets.zero),
+              ),
+              const PopupMenuItem(
+                value: 'dignatarios',
+                child: ListTile(leading: Icon(Icons.gavel), title: Text('Presidente y secretario'), contentPadding: EdgeInsets.zero),
               ),
               const PopupMenuItem(
                 value: 'compartir',

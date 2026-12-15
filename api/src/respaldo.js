@@ -2,7 +2,7 @@
 // Respaldos: pasar los datos de la nube al computador (modo sin internet) y devolverlos después.
 const { consulta, transaccion } = require('./bd');
 const tiempoReal = require('./tiempo_real');
-const { ErrorApi, escaparHtml } = require('./utilidades');
+const { ErrorApi, escaparHtml, ahoraColombia } = require('./utilidades');
 
 const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Centro Comercial';
 
@@ -10,23 +10,31 @@ const CONSULTAS = {
   locales: `SELECT id, numero, coeficiente::text AS coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre,
               apoderado_cedula, apoderado_registrado_por, activo, actualizado_en FROM locales ORDER BY id`,
   asambleas: `SELECT id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado, abierta_en, cerrada_en, creado_en,
-              orden_dia, punto_actual FROM asambleas ORDER BY id`,
+              orden_dia, punto_actual, presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula
+              FROM asambleas ORDER BY id`,
   asistencias: `SELECT id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente::text AS coeficiente,
-              registrado_por, hora_ingreso FROM asistencias ORDER BY id`,
+              registrado_por, hora_ingreso, hora_salida, salida_por FROM asistencias ORDER BY id`,
   preguntas: `SELECT id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
-              mayoria, duracion_segundos, cierra_en FROM preguntas ORDER BY id`,
+              mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente::text AS presentes_coeficiente
+              FROM preguntas ORDER BY id`,
   votos: `SELECT id, pregunta_id, local_id, opcion, coeficiente::text AS coeficiente, tipo, votante_nombre, votante_cedula,
-              registrado_por, hora FROM votos ORDER BY id`,
+              registrado_por, hora, seleccion FROM votos ORDER BY id`,
+};
+
+// Tablas que se agregaron después: un respaldo viejo puede no traerlas.
+const OPCIONALES = {
+  intervenciones: `SELECT id, asamblea_id, local_id, locales_texto, nombre, tema, estado, pedida_en, inicio_en, fin_en, termina_en
+              FROM intervenciones ORDER BY id`,
 };
 
 async function exportar() {
   const tablas = {};
-  for (const [nombre, sql] of Object.entries(CONSULTAS)) {
+  for (const [nombre, sql] of Object.entries({ ...CONSULTAS, ...OPCIONALES })) {
     const { rows } = await consulta(sql);
     tablas[nombre] = rows;
   }
   tablas.configuracion = (await consulta('SELECT clave, valor FROM configuracion ORDER BY clave')).rows;
-  const fecha = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  const fecha = ahoraColombia().compacta;
   const datos = { tipo: 'respaldo-asistencia-asamblea', version: 1, copropiedad: COPROPIEDAD, creado: new Date().toISOString(), tablas };
   return {
     __crudo: true,
@@ -53,6 +61,7 @@ async function importar({ cuerpo }) {
   validar(r);
   const t = r.tablas;
   await transaccion(async (bd) => {
+    await bd.query('DELETE FROM intervenciones');
     await bd.query('DELETE FROM votos');
     await bd.query('DELETE FROM preguntas');
     await bd.query('DELETE FROM asistencias');
@@ -69,34 +78,48 @@ async function importar({ cuerpo }) {
     }
     for (const a of t.asambleas) {
       await bd.query(
-        `INSERT INTO asambleas (id, nombre, fecha, estado, abierta_en, cerrada_en, creado_en, orden_dia, punto_actual)
-         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()), $8, $9)`,
+        `INSERT INTO asambleas (id, nombre, fecha, estado, abierta_en, cerrada_en, creado_en, orden_dia, punto_actual,
+           presidente_nombre, presidente_cedula, secretario_nombre, secretario_cedula)
+         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()), $8, $9, $10, $11, $12, $13)`,
         [a.id, a.nombre, a.fecha, a.estado, a.abierta_en, a.cerrada_en, a.creado_en, a.orden_dia || '',
-          a.punto_actual === undefined ? null : a.punto_actual]
+          a.punto_actual === undefined ? null : a.punto_actual, a.presidente_nombre || null, a.presidente_cedula || null,
+          a.secretario_nombre || null, a.secretario_cedula || null]
       );
     }
     for (const a of t.asistencias) {
       await bd.query(
-        `INSERT INTO asistencias (id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente, registrado_por, hora_ingreso)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz)`,
-        [a.id, a.asamblea_id, a.local_id, a.tipo, a.asistente_nombre, a.asistente_cedula, a.coeficiente, a.registrado_por, a.hora_ingreso]
+        `INSERT INTO asistencias (id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente, registrado_por,
+           hora_ingreso, hora_salida, salida_por)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz, $11)`,
+        [a.id, a.asamblea_id, a.local_id, a.tipo, a.asistente_nombre, a.asistente_cedula, a.coeficiente, a.registrado_por,
+          a.hora_ingreso, a.hora_salida || null, a.salida_por || null]
       );
     }
     for (const p of t.preguntas) {
       await bd.query(
         `INSERT INTO preguntas (id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
-           mayoria, duracion_segundos, cierra_en)
+           mayoria, duracion_segundos, cierra_en, cupos, presentes_locales, presentes_coeficiente)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz, $8::timestamptz, COALESCE($9::timestamptz, now()),
-           $10, $11, $12::timestamptz)`,
+           $10, $11, $12::timestamptz, $13, $14, $15)`,
         [p.id, p.asamblea_id, p.numero, p.texto, JSON.stringify(p.opciones), p.estado, p.abierta_en, p.cerrada_en, p.creado_en,
-          p.mayoria || 'simple', p.duracion_segundos ?? null, p.cierra_en ?? null]
+          p.mayoria || 'simple', p.duracion_segundos ?? null, p.cierra_en ?? null, p.cupos || 1,
+          p.presentes_locales ?? null, p.presentes_coeficiente ?? null]
       );
     }
     for (const v of t.votos) {
       await bd.query(
-        `INSERT INTO votos (id, pregunta_id, local_id, opcion, coeficiente, tipo, votante_nombre, votante_cedula, registrado_por, hora)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)`,
-        [v.id, v.pregunta_id, v.local_id, v.opcion, v.coeficiente, v.tipo, v.votante_nombre, v.votante_cedula, v.registrado_por, v.hora]
+        `INSERT INTO votos (id, pregunta_id, local_id, opcion, coeficiente, tipo, votante_nombre, votante_cedula, registrado_por, hora,
+           seleccion)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::jsonb)`,
+        [v.id, v.pregunta_id, v.local_id, v.opcion, v.coeficiente, v.tipo, v.votante_nombre, v.votante_cedula, v.registrado_por, v.hora,
+          v.seleccion ? JSON.stringify(v.seleccion) : null]
+      );
+    }
+    for (const i of Array.isArray(t.intervenciones) ? t.intervenciones : []) {
+      await bd.query(
+        `INSERT INTO intervenciones (id, asamblea_id, local_id, locales_texto, nombre, tema, estado, pedida_en, inicio_en, fin_en, termina_en)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11::timestamptz)`,
+        [i.id, i.asamblea_id, i.local_id, i.locales_texto, i.nombre, i.tema, i.estado, i.pedida_en, i.inicio_en, i.fin_en, i.termina_en]
       );
     }
     if (Array.isArray(t.configuracion)) {
@@ -106,13 +129,13 @@ async function importar({ cuerpo }) {
       }
     }
     // Los contadores de id siguen después del último número cargado.
-    for (const tabla of ['locales', 'asambleas', 'asistencias', 'preguntas', 'votos']) {
+    for (const tabla of ['locales', 'asambleas', 'asistencias', 'preguntas', 'votos', 'intervenciones']) {
       await bd.query(
         `SELECT setval(pg_get_serial_sequence('${tabla}', 'id'), COALESCE((SELECT MAX(id) FROM ${tabla}), 0) + 1, false)`
       );
     }
   });
-  ['locales', 'asamblea', 'asistencia', 'votacion'].forEach((e) => tiempoReal.avisar(e));
+  ['locales', 'asamblea', 'asistencia', 'votacion', 'palabra'].forEach((e) => tiempoReal.avisar(e));
   return {
     ok: true,
     locales: t.locales.length,

@@ -13,7 +13,8 @@ const _mayorias = {
   'simple': ('Mayoría simple', 'Más del 50 % del coeficiente presente vota la primera opción (Sí).'),
   'calificada': ('Mayoría calificada (70 %)', 'Al menos el 70 % del coeficiente TOTAL vota la primera opción (Sí). '
       'Para decisiones como reformar el reglamento; confírmalo con la administración.'),
-  'eleccion': ('Elección', 'Gana la opción con más coeficiente (por ejemplo, para elegir personas).'),
+  'eleccion': ('Elección', 'Para elegir personas. Gana quien tenga más coeficiente; '
+      'también sirve para elegir varios cargos a la vez (por ejemplo, el consejo de administración).'),
 };
 
 const _tiempos = [0, 60, 120, 180, 300, 600];
@@ -431,6 +432,9 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
   late List<String> _opciones;
   late String _mayoria;
   late int _tiempo;
+
+  /// Cuántas personas se eligen (solo en elecciones).
+  late int _cupos;
   bool _guardando = false;
   String? _error;
 
@@ -442,6 +446,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
     _texto = TextEditingController(text: widget.pregunta?.texto ?? '');
     _opciones = List<String>.from(widget.pregunta?.opciones ?? _opcionesPorDefecto);
     _mayoria = widget.pregunta?.mayoria ?? 'simple';
+    _cupos = widget.pregunta?.cupos ?? 1;
     final d = widget.pregunta?.duracionSegundos ?? 0;
     _tiempo = _tiempos.contains(d) ? d : 0;
   }
@@ -480,6 +485,10 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
       setState(() => _error = 'Pon al menos 2 opciones.');
       return;
     }
+    if (_mayoria == 'eleccion' && _cupos > _opciones.length) {
+      setState(() => _error = 'Para elegir $_cupos cargos se necesitan al menos $_cupos candidatos.');
+      return;
+    }
     setState(() {
       _guardando = true;
       _error = null;
@@ -489,6 +498,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
         'texto': _texto.text.trim(),
         'opciones': _opciones,
         'mayoria': _mayoria,
+        'cupos': _mayoria == 'eleccion' ? _cupos : 1,
         'duracion_segundos': _tiempo == 0 ? null : _tiempo,
       };
       if (_editando) {
@@ -543,7 +553,7 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
                   Row(
                     children: [
                       Expanded(
-                        child: Text('Opciones',
+                        child: Text(_mayoria == 'eleccion' ? 'Candidatos' : 'Opciones',
                             style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                       ),
                       TextButton(
@@ -597,8 +607,57 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
                       titulo: e.value.$1,
                       subtitulo: e.value.$2,
                       seleccionada: _mayoria == e.key,
-                      alTocar: () => setState(() => _mayoria = e.key),
+                      alTocar: () => setState(() {
+                        _mayoria = e.key;
+                        if (e.key == 'eleccion' && _opciones.length == 3 && _opciones.join() == _opcionesPorDefecto.join()) {
+                          // En una elección las opciones son los candidatos: se empieza con la lista vacía.
+                          _opciones = [];
+                        }
+                      }),
                     ),
+                  if (_mayoria == 'eleccion') ...[
+                    const SizedBox(height: 6),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.groups_outlined),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Text('¿Cuántas personas se eligen?', style: TextStyle(fontWeight: FontWeight.w800)),
+                                ),
+                                IconButton.filledTonal(
+                                  tooltip: 'Menos',
+                                  onPressed: _cupos > 1 ? () => setState(() => _cupos--) : null,
+                                  icon: const Icon(Icons.remove),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  child: Text('$_cupos', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                                ),
+                                IconButton.filledTonal(
+                                  tooltip: 'Más',
+                                  onPressed: _cupos < 10 ? () => setState(() => _cupos++) : null,
+                                  icon: const Icon(Icons.add),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _cupos == 1
+                                  ? 'Cada local marca un candidato. Gana el que tenga más coeficiente.'
+                                  : 'Cada local marca hasta $_cupos candidatos. Quedan elegidos los $_cupos con más coeficiente.',
+                              style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Text('Tiempo para votar', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
                   const SizedBox(height: 8),
@@ -658,6 +717,9 @@ class _DialogoVotoManual extends StatefulWidget {
 class _DialogoVotoManualState extends State<_DialogoVotoManual> {
   final _numero = TextEditingController();
   int? _opcion;
+
+  /// Elección de varios cargos: candidatos marcados.
+  final Set<int> _marcados = {};
   bool _reemplazar = false;
   bool _enviando = false;
   String? _error;
@@ -673,8 +735,9 @@ class _DialogoVotoManualState extends State<_DialogoVotoManual> {
       setState(() => _error = 'Escribe el número del local.');
       return;
     }
-    if (_opcion == null) {
-      setState(() => _error = 'Elige la opción que votó.');
+    final varios = widget.pregunta.variosCargos;
+    if (varios ? _marcados.isEmpty : _opcion == null) {
+      setState(() => _error = varios ? 'Marca los candidatos que votó.' : 'Elige la opción que votó.');
       return;
     }
     setState(() {
@@ -684,7 +747,7 @@ class _DialogoVotoManualState extends State<_DialogoVotoManual> {
     try {
       final r = await Api.i.post('/api/gestion/preguntas/${widget.pregunta.id}/votos', {
         'numero': _numero.text.trim(),
-        'opcion': _opcion,
+        if (varios) 'opciones': (_marcados.toList()..sort()) else 'opcion': _opcion,
         'reemplazar': _reemplazar,
       });
       if (!mounted) return;
@@ -719,13 +782,26 @@ class _DialogoVotoManualState extends State<_DialogoVotoManual> {
                 decoration: const InputDecoration(labelText: 'Número de local', prefixIcon: Icon(Icons.storefront_outlined)),
               ),
               const SizedBox(height: 14),
-              const Text('Votó:'),
+              Text(p.variosCargos ? 'Votó por (hasta ${p.cupos}):' : 'Votó:'),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (var i = 0; i < p.opciones.length; i++)
+                    if (p.variosCargos)
+                      FilterChip(
+                        label: Text(p.opciones[i]),
+                        selected: _marcados.contains(i),
+                        onSelected: (marcar) => setState(() {
+                          if (!marcar) {
+                            _marcados.remove(i);
+                          } else if (_marcados.length < p.cupos) {
+                            _marcados.add(i);
+                          }
+                        }),
+                      )
+                    else
                     ChoiceChip(
                       label: Text(p.opciones[i]),
                       selected: _opcion == i,

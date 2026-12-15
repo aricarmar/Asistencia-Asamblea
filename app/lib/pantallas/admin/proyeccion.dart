@@ -28,6 +28,10 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
   static const _suave = Color(0xCCFFFFFF);
 
   @override
+  Set<String> get eventosQueEscucha =>
+      const {'asistencia', 'asamblea', 'locales', 'votacion', 'voto', 'palabra', 'conectado'};
+
+  @override
   void initState() {
     super.initState();
     escucharEnVivo();
@@ -197,6 +201,9 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
     final ultima = Pregunta.desde(d['ultima']);
     final orden = (d['orden_dia'] as List? ?? const []).map((e) => '$e').toList();
     final punto = d['punto_actual'] == null ? null : (d['punto_actual'] as num).toInt();
+    final palabra = d['palabra'] is Map ? Map<String, dynamic>.from(d['palabra'] as Map) : null;
+    final habla = Intervencion.desde(palabra?['actual']);
+    final siguientes = (palabra?['siguientes'] as List? ?? const []).map(Intervencion.desde).whereType<Intervencion>().toList();
 
     Widget contenido;
     if (abierta != null) {
@@ -217,9 +224,53 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
       children: [
         // En pantalla ancha el panel ocupa el espacio que queda; en celular va dentro de una lista.
         if (ancho) Expanded(child: _panel(contenido)) else _panel(contenido),
+        if (habla != null || siguientes.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _panel(_palabra(habla, siguientes)),
+        ],
         if (orden.isNotEmpty) ...[
           const SizedBox(height: 16),
           _panel(_ordenDia(orden, punto)),
+        ],
+      ],
+    );
+  }
+
+  /// Quién tiene la palabra y quiénes siguen.
+  Widget _palabra(Intervencion? habla, List<Intervencion> siguientes) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(habla != null ? Icons.mic : Icons.mic_none, color: _blanco, size: 34),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(habla != null ? 'TIENE LA PALABRA' : 'PIDIERON LA PALABRA',
+                      style: const TextStyle(color: _suave, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                  if (habla != null)
+                    Text('${habla.nombre} · Local ${habla.locales}',
+                        style: const TextStyle(color: _blanco, fontSize: 26, fontWeight: FontWeight.w900)),
+                ],
+              ),
+            ),
+            if (habla?.segundosRestantes != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(color: _blanco, borderRadius: BorderRadius.circular(30)),
+                child: CuentaRegresiva(segundos: habla!.segundosRestantes!, tamano: 26, color: Colores.verdeOscuro),
+              ),
+          ],
+        ),
+        if (siguientes.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Siguen: ${siguientes.map((i) => '${i.nombre} (${i.locales})').join(' · ')}',
+            style: const TextStyle(color: _suave, fontSize: 17, fontWeight: FontWeight.w600),
+          ),
         ],
       ],
     );
@@ -337,9 +388,30 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
                 ],
               ),
             ),
+          if (r.esEleccion)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              decoration: BoxDecoration(color: _blanco, borderRadius: BorderRadius.circular(Radios.fila)),
+              child: Row(
+                children: [
+                  const Icon(Icons.how_to_reg, color: Colores.verde, size: 40),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      r.ganadores.isEmpty
+                          ? 'EMPATE: SIN DEFINIR'
+                          : '${r.cupos > 1 ? 'ELEGIDOS' : 'ELEGIDO'}: '
+                              '${r.ganadores.map((i) => r.opciones.where((o) => o.indice == i).map((o) => o.texto).join()).join(', ')}',
+                      style: const TextStyle(color: Colores.verde, fontSize: 30, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (r.regla.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(r.regla, style: const TextStyle(color: _suave, fontSize: 16)),
+            Text(r.empate ? '${r.regla} · Hay empate en el último puesto' : r.regla,
+                style: const TextStyle(color: _suave, fontSize: 16)),
           ],
           const SizedBox(height: 20),
           _barrasGrandes(r),
@@ -355,8 +427,10 @@ class _ProyeccionPantallaState extends State<ProyeccionPantalla> with RefrescoEn
         for (final o in r.opciones) ...[
           Row(
             children: [
-              if (r.ganadora == o.indice) const Icon(Icons.emoji_events, color: Colores.ambar, size: 28),
-              if (r.ganadora == o.indice) const SizedBox(width: 6),
+              if (r.esEleccion ? r.ganadores.contains(o.indice) : r.ganadora == o.indice) ...[
+                const Icon(Icons.emoji_events, color: Colores.ambar, size: 28),
+                const SizedBox(width: 6),
+              ],
               Expanded(
                 child: Text(o.texto, style: const TextStyle(color: _blanco, fontSize: 24, fontWeight: FontWeight.w800)),
               ),

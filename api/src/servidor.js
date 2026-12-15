@@ -8,8 +8,9 @@ const { rutas: rutasBase } = require('./rutas');
 const { rutasVotacion, cerrarVencidas } = require('./votaciones');
 const { rutasConfiguracion } = require('./configuracion');
 const { rutasRespaldo } = require('./respaldo');
+const { rutasPalabra } = require('./palabra');
 
-const rutas = [...rutasBase, ...rutasVotacion, ...rutasRespaldo, ...rutasConfiguracion];
+const rutas = [...rutasBase, ...rutasVotacion, ...rutasPalabra, ...rutasRespaldo, ...rutasConfiguracion];
 const { verificar } = require('./token');
 const { ErrorApi } = require('./utilidades');
 const bd = require('./bd');

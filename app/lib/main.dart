@@ -14,6 +14,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Api.i.cargar();
   await controladorTema.cargar();
+  await controladorLetra.cargar();
   Api.i.alVencerSesion = () async {
     await Api.i.cerrarSesion();
     TiempoReal.i.detener();
@@ -52,6 +53,8 @@ class AsistenciaApp extends StatelessWidget {
         locale: const Locale('es', 'CO'),
         supportedLocales: const [Locale('es', 'CO'), Locale('es')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        // Letra grande (botón A+): se aplica a todas las pantallas.
+        builder: aplicarTamanoLetra,
         home: inicio,
       ),
     );

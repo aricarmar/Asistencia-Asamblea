@@ -38,12 +38,38 @@ Usa la misma tecnología del proyecto de parqueaderos:
    y el **tiempo**, y toca **Abrir votación**.
    - *Mayoría simple*: aprobada si la primera opción (Sí) tiene más del 50 % del coeficiente presente.
    - *Mayoría calificada*: aprobada si la primera opción tiene al menos el 70 % del coeficiente total.
-   - *Elección*: gana la opción con más coeficiente.
+   - *Elección*: gana la opción con más coeficiente. Se puede elegir **varios cargos a la vez** (por ejemplo, 3 o 5 del
+     consejo de administración): cada local marca hasta ese número de candidatos y quedan elegidos los que más coeficiente sumen.
    - Con tiempo (1, 2, 3, 5 o 10 min), la votación se cierra sola; logística puede dar **+1 min**.
 2. En el celular de todos los asistentes se abre sola la pestaña **Votación** con las opciones y el aviso *«Tu voto vale X % (Local N)»*.
 3. Cada local vota **una sola vez** y solo si registró asistencia. Logística puede registrar votos manuales y quitar un voto para corregir.
 4. Logística ve los resultados **en vivo por coeficiente**; al **cerrar**, todos ven el resultado.
 5. Las votaciones salen en el **acta** y en el **Excel de votaciones**.
+6. Al cerrar una votación se guarda cuántos locales estaban presentes, así el resultado no cambia si alguien se retira después.
+
+**Para las personas mayores: letra grande**
+- En todas las pantallas hay un botón **A+** (junto al sol/luna): cada toque pasa la letra a *grande*, *muy grande* y otra vez a *normal*.
+  Cada teléfono recuerda lo que eligió.
+
+**«Me retiro»**
+- En *Mi asistencia* el propietario o apoderado toca **Me retiro de la asamblea**: deja de contar para el quórum y no puede votar.
+  Si vuelve, toca **Volver a ingresar**. Logística también puede marcar la salida (o el regreso) desde *Asistencia*.
+- El acta y el Excel muestran la hora de llegada y la de salida de cada local.
+
+**Pedir la palabra**
+- El propietario o apoderado va a la pestaña **Palabra** y toca **QUIERO INTERVENIR** (puede escribir el tema). Ve en qué puesto va.
+- Logística, en su pestaña **Palabra**, ve la fila en orden de llegada, toca **Dar la palabra**, le puede dar **+1 minuto** y
+  **Terminar intervención**. El tiempo por intervención se elige ahí (sin límite, 1, 2, 3, 5 o 10 minutos).
+- A quien le dan la palabra se le abre la pestaña con **«¡ES TU TURNO!»** y la cuenta regresiva. La pantalla para proyectar
+  muestra quién habla y quiénes siguen. Las intervenciones salen en el acta.
+
+**Presidente y secretario**
+- Al empezar, la administradora o logística escriben quién preside la asamblea y quién es el secretario
+  (menú → *Presidente y secretario*, o en *Asambleas*). Sus nombres salen en el acta con espacio para firmar, junto a la administradora.
+
+**Hora de Colombia**
+- Todas las horas (llegada, salida, votos, intervenciones, apertura y cierre) se muestran en hora de Colombia y en formato
+  de 12 horas (por ejemplo *3:45 p. m.*), aunque el servidor esté en otro país.
 
 **Administradora: Sandra Libey Martinez Real** (usuario `admin`)
 La pantalla de inicio tiene **tres botones**: *Propietario o apoderado* (escribe el número de su local),
@@ -54,7 +80,7 @@ La pantalla de inicio tiene **tres botones**: *Propietario o apoderado* (escribe
 - **Locales:** crear, editar, quitar y **pegar la lista completa desde Excel** (usa `plantillas/plantilla-locales.xlsx`, que ya trae los locales 1 al 51).
 - **Asambleas:** crear, abrir y cerrar. Solo puede haber una abierta a la vez.
 
-**Logística** (toca *Logística* en la pantalla de inicio; la cuenta la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia y Votaciones.
+**Logística** (toca *Logística* en la pantalla de inicio; la cuenta la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia, Votaciones y Palabra.
 
 Hay quórum cuando el coeficiente presente supera el 50 %.
 
@@ -63,11 +89,13 @@ Hay quórum cuando el coeficiente presente supera el 50 %.
 | Tabla | Para qué |
 |---|---|
 | `locales` | número, coeficiente, propietario y cédula, apoderado y cédula |
-| `asambleas` | nombre, fecha y estado (creada, abierta, cerrada) |
-| `asistencias` | quién asistió por cada local, como propietario o apoderado, y a qué hora |
+| `asambleas` | nombre, fecha, estado (creada, abierta, cerrada), orden del día, presidente y secretario |
+| `asistencias` | quién asistió por cada local, como propietario o apoderado, hora de llegada y hora de salida |
 | `administradores` | cuentas de la administradora y de logística (contraseña cifrada) |
 | `preguntas` | preguntas de cada asamblea con sus opciones y estado (sin abrir, abierta, cerrada) |
-| `votos` | el voto de cada local en cada pregunta, con su coeficiente |
+| `votos` | el voto de cada local en cada pregunta, con su coeficiente (en elecciones de varios cargos, todos los que marcó) |
+| `intervenciones` | la fila para pedir la palabra: quién, tema, hora y cuánto habló |
+| `configuracion` | ajustes: máximo de locales por persona y tiempo por intervención |
 
 Las tablas se crean solas cuando arranca la API (`api/src/esquema.sql`).
 

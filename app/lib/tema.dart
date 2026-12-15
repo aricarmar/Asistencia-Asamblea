@@ -163,10 +163,113 @@ class ControladorTema extends ValueNotifier<ThemeMode> {
 
 final controladorTema = ControladorTema();
 
-/// Botón de sol / luna para cambiar entre modo claro y oscuro.
+/// Tamaño de la letra: normal, grande o muy grande (para las personas mayores).
+/// Se guarda en el teléfono o computador.
+class ControladorLetra extends ValueNotifier<double> {
+  ControladorLetra() : super(1.0);
+
+  static const _clave = 'tamano_letra';
+  static const niveles = [1.0, 1.2, 1.4];
+  static const nombres = ['normal', 'grande', 'muy grande'];
+
+  int get nivel {
+    final i = niveles.indexOf(value);
+    return i < 0 ? 0 : i;
+  }
+
+  bool get esMaximo => nivel == niveles.length - 1;
+
+  Future<void> cargar() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final guardado = p.getDouble(_clave) ?? 1.0;
+      value = niveles.contains(guardado) ? guardado : 1.0;
+    } catch (_) {
+      value = 1.0;
+    }
+  }
+
+  /// Normal → grande → muy grande → normal.
+  Future<void> siguiente() async {
+    value = niveles[(nivel + 1) % niveles.length];
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setDouble(_clave, value);
+    } catch (_) {}
+  }
+}
+
+final controladorLetra = ControladorLetra();
+
+/// Aplica el tamaño de letra elegido a toda la app (sumado al que tenga el teléfono).
+Widget aplicarTamanoLetra(BuildContext context, Widget? hijo) {
+  return ValueListenableBuilder<double>(
+    valueListenable: controladorLetra,
+    builder: (context, escala, _) {
+      final datos = MediaQuery.of(context);
+      final delSistema = datos.textScaler.scale(10) / 10;
+      final total = (delSistema * escala).clamp(0.8, 2.2).toDouble();
+      return MediaQuery(
+        data: datos.copyWith(textScaler: TextScaler.linear(total)),
+        child: hijo ?? const SizedBox.shrink(),
+      );
+    },
+  );
+}
+
+/// Botón «A+» para agrandar la letra.
+class BotonLetra extends StatelessWidget {
+  final Color? color;
+  const BotonLetra({super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: controladorLetra,
+      builder: (context, _, __) {
+        final maximo = controladorLetra.esMaximo;
+        final siguiente = ControladorLetra.nombres[(controladorLetra.nivel + 1) % ControladorLetra.niveles.length];
+        return IconButton(
+          tooltip: 'Letra $siguiente',
+          color: color,
+          onPressed: () {
+            controladorLetra.siguiente();
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            messenger
+              ?..hideCurrentSnackBar()
+              ..showSnackBar(SnackBar(
+                content: Text('Letra ${ControladorLetra.nombres[controladorLetra.nivel]}'),
+                duration: const Duration(seconds: 1),
+                behavior: SnackBarBehavior.floating,
+              ));
+          },
+          icon: Icon(maximo ? Icons.text_decrease : Icons.text_increase),
+        );
+      },
+    );
+  }
+}
+
+/// Botones de letra grande (A+) y de sol / luna para cambiar entre modo claro y oscuro.
 class BotonTema extends StatelessWidget {
   final Color? color;
   const BotonTema({super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        BotonLetra(color: color),
+        _BotonModo(color: color),
+      ],
+    );
+  }
+}
+
+class _BotonModo extends StatelessWidget {
+  final Color? color;
+  const _BotonModo({this.color});
 
   @override
   Widget build(BuildContext context) {

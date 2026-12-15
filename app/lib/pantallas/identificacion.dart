@@ -120,6 +120,13 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
                     texto: 'La asamblea todavía no está abierta',
                     detalle: 'Puedes ingresar ya. Cuando la abran, toca «Registrar mi asistencia».',
                   )
+                else if (yaRegistrado != null && yaRegistrado.retirado)
+                  Aviso(
+                    icono: Icons.login,
+                    color: ambar,
+                    texto: 'Este local se retiró a las ${yaRegistrado.salida}',
+                    detalle: 'Al ingresar queda presente otra vez.',
+                  )
                 else if (yaRegistrado != null)
                   Aviso(
                     icono: Icons.check_circle,
@@ -230,7 +237,9 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
                   icon: _enviando
                       ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                       : const Icon(Icons.login),
-                  label: Text(_asamblea != null && yaRegistrado == null ? 'Ingresar y registrar asistencia' : 'Ingresar'),
+                  label: Text(_asamblea != null && (yaRegistrado == null || yaRegistrado.retirado)
+                      ? 'Ingresar y registrar asistencia'
+                      : 'Ingresar'),
                 ),
               ],
             ),

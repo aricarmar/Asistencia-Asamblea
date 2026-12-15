@@ -8,10 +8,11 @@ import '../servicios/tiempo_real.dart';
 import '../tema.dart';
 import '../util.dart';
 import '../widgets/comunes.dart';
+import 'palabra.dart';
 import 'salir.dart';
 import 'votacion.dart';
 
-/// Inicio del propietario o apoderado: "Mi asistencia" y "Locales".
+/// Inicio del propietario o apoderado: «Mi asistencia», «Votación» y «Pedir la palabra».
 class InicioAsistentePantalla extends StatefulWidget {
   const InicioAsistentePantalla({super.key});
 
@@ -23,8 +24,9 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
   int _pestana = 0;
   StreamSubscription<String>? _suscripcion;
   int? _ultimaPreguntaAvisada;
+  int? _ultimoTurnoAvisado;
 
-  static const _titulos = ['Mi asistencia', 'Votación'];
+  static const _titulos = ['Mi asistencia', 'Votación', 'Pedir la palabra'];
 
   @override
   void initState() {
@@ -32,8 +34,26 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
     TiempoReal.i.iniciar();
     _suscripcion = TiempoReal.i.eventos.listen((evento) {
       if (evento == 'votacion' || evento == 'conectado') _revisarVotacion();
+      if (evento == 'palabra' || evento == 'conectado') _revisarTurno();
     });
     _revisarVotacion();
+  }
+
+  /// Cuando logística le da la palabra, se abre la pestaña y se avisa.
+  Future<void> _revisarTurno() async {
+    try {
+      final estado = EstadoPalabra.desde(await Api.i.get('/api/palabra'));
+      final mia = estado.mia;
+      if (!mounted || mia == null || mia.posicion != 0 || mia.id == _ultimoTurnoAvisado) return;
+      _ultimoTurnoAvisado = mia.id;
+      setState(() => _pestana = 2);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+          content: Text('¡Es tu turno! Ya tienes la palabra.'),
+          duration: Duration(seconds: 5),
+        ));
+    } catch (_) {}
   }
 
   @override
@@ -79,6 +99,7 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
         children: const [
           MiAsistenciaPestana(),
           VotacionPestana(),
+          PalabraPestana(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -87,6 +108,8 @@ class _InicioAsistentePantallaState extends State<InicioAsistentePantalla> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.how_to_reg_outlined), selectedIcon: Icon(Icons.how_to_reg), label: 'Mi asistencia'),
           NavigationDestination(icon: Icon(Icons.how_to_vote_outlined), selectedIcon: Icon(Icons.how_to_vote), label: 'Votación'),
+          NavigationDestination(
+              icon: Icon(Icons.record_voice_over_outlined), selectedIcon: Icon(Icons.record_voice_over), label: 'Palabra'),
         ],
       ),
     );
@@ -138,8 +161,35 @@ class _MiAsistenciaPestanaState extends State<MiAsistenciaPestana> with Refresco
       if (!mounted) return;
       mostrarMensaje(
         context,
-        r['asistencia_nueva'] == true ? '¡Listo! Tu asistencia quedó registrada.' : 'Este local ya tenía la asistencia registrada.',
+        r['asistencia_nueva'] == true ? '¡Listo! Quedaste presente en la asamblea.' : 'Este local ya tenía la asistencia registrada.',
       );
+      await _cargar();
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    } finally {
+      if (mounted) setState(() => _registrando = false);
+    }
+  }
+
+  /// «Me retiro»: sale de la asamblea con todos sus locales (deja de contar para el quórum y para votar).
+  Future<void> _retirarme(int cantidad) async {
+    final ok = await confirmar(
+      context,
+      titulo: '¿Te vas a retirar?',
+      mensaje: cantidad > 1
+          ? 'Tus $cantidad locales dejarán de contar para el quórum y no podrás votar. '
+              'Si vuelves, entras de nuevo con «Volver a ingresar».'
+          : 'Tu local dejará de contar para el quórum y no podrás votar. '
+              'Si vuelves, entras de nuevo con «Volver a ingresar».',
+      accion: 'Sí, me retiro',
+      peligrosa: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _registrando = true);
+    try {
+      final r = await Api.i.post('/api/mi-retiro');
+      if (!mounted) return;
+      mostrarMensaje(context, 'Quedó registrada tu salida a las ${r['hora'] ?? ''}. ¡Gracias por asistir!');
       await _cargar();
     } on ApiError catch (e) {
       if (mounted) mostrarMensaje(context, e.mensaje, error: true);
@@ -167,6 +217,8 @@ class _MiAsistenciaPestanaState extends State<MiAsistenciaPestana> with Refresco
     final colores = Theme.of(context).colorScheme;
     final coeficienteTotal = locales.fold<double>(0, (s, l) => s + l.coeficiente);
     final faltan = locales.where((l) => !l.presente).toList();
+    final presentes = locales.where((l) => l.presente).toList();
+    final todosRetirados = locales.every((l) => l.retirado);
     final numeros = locales.map((l) => l.numero).join(', ');
     final varios = locales.length > 1;
 
@@ -180,11 +232,48 @@ class _MiAsistenciaPestanaState extends State<MiAsistenciaPestana> with Refresco
       );
     } else if (faltan.isEmpty) {
       final a = locales.first.asistencia;
-      estado = Aviso(
-        icono: Icons.check_circle,
-        color: verdeOk,
-        texto: varios ? 'Asistencia registrada en tus ${locales.length} locales' : 'Asistencia registrada a las ${a?.hora ?? ''}',
-        detalle: asamblea.nombre,
+      estado = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Aviso(
+            icono: Icons.check_circle,
+            color: verdeOk,
+            texto: varios ? 'Asistencia registrada en tus ${locales.length} locales' : 'Asistencia registrada a las ${a?.hora ?? ''}',
+            detalle: asamblea.nombre,
+          ),
+          if (asamblea.abierta) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colores.error,
+                side: BorderSide(color: colores.error),
+                minimumSize: const Size.fromHeight(46),
+              ),
+              onPressed: _registrando ? null : () => _retirarme(presentes.length),
+              icon: const Icon(Icons.logout),
+              label: const Text('Me retiro de la asamblea'),
+            ),
+          ],
+        ],
+      );
+    } else if (todosRetirados) {
+      final a = locales.first.asistencia;
+      estado = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Aviso(
+            icono: Icons.logout,
+            color: ambar,
+            texto: 'Te retiraste de la asamblea a las ${a?.salida ?? ''}',
+            detalle: 'Ya no cuentas para el quórum ni puedes votar. Si volviste, toca el botón.',
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _registrando ? null : _registrar,
+            icon: const Icon(Icons.login),
+            label: const Text('Volver a ingresar'),
+          ),
+        ],
       );
     } else {
       estado = Column(

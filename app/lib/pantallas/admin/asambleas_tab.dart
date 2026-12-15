@@ -5,6 +5,7 @@ import '../../servicios/api.dart';
 import '../../servicios/tiempo_real.dart';
 import '../../util.dart';
 import '../../widgets/comunes.dart';
+import 'dignatarios.dart';
 
 /// Crear, abrir y cerrar asambleas.
 class AsambleasPestana extends StatefulWidget {
@@ -57,8 +58,9 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
   }
 
   Future<void> _nueva() async {
-    final nombre = TextEditingController(text: 'Asamblea general ordinaria ${DateTime.now().year}');
-    DateTime fecha = DateTime.now();
+    final hoy = ahoraColombia();
+    final nombre = TextEditingController(text: 'Asamblea general ordinaria ${hoy.year}');
+    DateTime fecha = DateTime(hoy.year, hoy.month, hoy.day);
     final crear = await showDialog<bool>(
       context: context,
       builder: (contexto) => StatefulBuilder(
@@ -243,6 +245,14 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
                               ' · ${a.asistentes} asistentes',
                               style: TextStyle(color: colores.onSurfaceVariant),
                             ),
+                            if (a.presidenteNombre != null || a.secretarioNombre != null)
+                              Text(
+                                [
+                                  if (a.presidenteNombre != null) 'Presidente: ${a.presidenteNombre}',
+                                  if (a.secretarioNombre != null) 'Secretario: ${a.secretarioNombre}',
+                                ].join(' · '),
+                                style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w600),
+                              ),
                             const SizedBox(height: 10),
                             Wrap(
                               spacing: 8,
@@ -265,6 +275,13 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
                                   onPressed: () => _ordenDia(a),
                                   icon: const Icon(Icons.list_alt),
                                   label: Text(a.ordenDia.isEmpty ? 'Orden del día' : 'Orden del día (${a.ordenDia.length})'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    if (await editarDignatarios(context, a)) await _cargar();
+                                  },
+                                  icon: const Icon(Icons.gavel),
+                                  label: const Text('Presidente y secretario'),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: () => abrirEnlace(

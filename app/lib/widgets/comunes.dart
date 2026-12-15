@@ -155,6 +155,9 @@ class OpcionSeleccion extends StatelessWidget {
   final bool seleccionada;
   final VoidCallback alTocar;
 
+  /// true = casilla para marcar varias (en vez de círculo de una sola opción).
+  final bool casilla;
+
   const OpcionSeleccion({
     super.key,
     required this.icono,
@@ -162,6 +165,7 @@ class OpcionSeleccion extends StatelessWidget {
     this.subtitulo,
     required this.seleccionada,
     required this.alTocar,
+    this.casilla = false,
   });
 
   @override
@@ -195,7 +199,9 @@ class OpcionSeleccion extends StatelessWidget {
                   ),
                 ),
                 Icon(
-                  seleccionada ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                  casilla
+                      ? (seleccionada ? Icons.check_box : Icons.check_box_outline_blank)
+                      : (seleccionada ? Icons.radio_button_checked : Icons.radio_button_unchecked),
                   color: seleccionada ? colores.primary : colores.outline,
                 ),
               ],
@@ -304,7 +310,14 @@ class TarjetaLocal extends StatelessWidget {
               ),
             if (mostrarAsistencia) ...[
               const SizedBox(height: 10),
-              a != null
+              a != null && a.retirado
+                  ? Aviso(
+                      icono: Icons.logout,
+                      color: colores.onSurfaceVariant,
+                      texto: 'Se retiró a las ${a.salida}',
+                      detalle: 'Llegó a las ${a.hora} · ${a.tipoTexto}: ${a.nombre}',
+                    )
+                  : a != null
                   ? Aviso(
                       icono: Icons.check_circle,
                       color: verdeOk,
@@ -430,6 +443,14 @@ class TarjetaQuorum extends StatelessWidget {
                 );
               },
             ),
+            if (q.retirados > 0) ...[
+              const SizedBox(height: 10),
+              Text(
+                '${q.retirados} ${q.retirados == 1 ? 'local se retiró' : 'locales se retiraron'} y ya no cuenta${q.retirados == 1 ? '' : 'n'} para el quórum',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
+              ),
+            ],
           ],
         ),
       ),
@@ -553,11 +574,16 @@ class BarrasResultados extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = resultados;
     final colores = Theme.of(context).colorScheme;
+    // En elecciones se marcan los elegidos; en las demás preguntas, la opción con más coeficiente.
+    bool gana(int i) => r.esEleccion ? r.ganadores.contains(i) : r.ganadora == i;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (r.aprobada != null) ...[
           FranjaDecision(resultados: r, parcial: parcial),
+          const SizedBox(height: 14),
+        ] else if (r.esEleccion) ...[
+          FranjaEleccion(resultados: r, parcial: parcial),
           const SizedBox(height: 14),
         ] else if (r.regla.isNotEmpty) ...[
           Text(r.regla, style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w600)),
@@ -567,20 +593,31 @@ class BarrasResultados extends StatelessWidget {
           Row(
             children: [
               Icon(
-                r.ganadora == o.indice ? Icons.emoji_events : Icons.circle,
-                size: r.ganadora == o.indice ? 20 : 12,
-                color: r.ganadora == o.indice ? Colores.ambar : colorOpcion(o.indice),
+                gana(o.indice) ? Icons.emoji_events : Icons.circle,
+                size: gana(o.indice) ? 20 : 12,
+                color: gana(o.indice) ? Colores.ambar : colorOpcion(o.indice),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   o.texto,
                   style: TextStyle(
-                    fontWeight: r.ganadora == o.indice ? FontWeight.w900 : FontWeight.w700,
+                    fontWeight: gana(o.indice) ? FontWeight.w900 : FontWeight.w700,
                     fontSize: 15,
                   ),
                 ),
               ),
+              if (r.esEleccion && gana(o.indice)) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: verdeOk, borderRadius: BorderRadius.circular(20)),
+                  child: Text(
+                    parcial ? 'VA GANANDO' : (r.cupos > 1 ? 'ELEGIDO' : 'GANA'),
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               Text(
                 '${decimal(o.porcentajePresentes, decimales: 2)} %',
                 style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
@@ -621,6 +658,57 @@ class BarrasResultados extends StatelessWidget {
   }
 }
 
+
+/// Resultado de una elección: quiénes quedan elegidos.
+class FranjaEleccion extends StatelessWidget {
+  final Resultados resultados;
+  final bool parcial;
+  final double tamano;
+  const FranjaEleccion({super.key, required this.resultados, this.parcial = false, this.tamano = 18});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = resultados;
+    final nombres = r.ganadores
+        .map((i) => r.opciones.where((o) => o.indice == i).map((o) => o.texto).join())
+        .where((t) => t.isNotEmpty)
+        .join(', ');
+    final hay = nombres.isNotEmpty;
+    final color = hay ? verdeOk : Colores.ambar;
+    final plural = r.cupos > 1;
+    final titulo = !hay
+        ? (r.votaronLocales == 0 ? 'Sin votos todavía' : 'Empate: sin definir')
+        : parcial
+            ? 'Van ganando: $nombres'
+            : '${plural ? 'Elegidos' : 'Elegido'}: $nombres';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withAlpha(parcial ? 22 : 36),
+        borderRadius: BorderRadius.circular(Radios.fila),
+        border: Border.all(color: color, width: parcial ? 1 : 2),
+      ),
+      child: Row(
+        children: [
+          Icon(hay ? Icons.how_to_reg : Icons.hourglass_empty, color: color, size: tamano + 10),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titulo, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: tamano)),
+                Text(
+                  r.empate && hay ? '${r.regla} · Hay empate en el último puesto' : r.regla,
+                  style: TextStyle(fontSize: tamano * 0.7),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// «APROBADA» / «NO APROBADA» según el tipo de decisión.
 class FranjaDecision extends StatelessWidget {

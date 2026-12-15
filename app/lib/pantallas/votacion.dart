@@ -20,6 +20,10 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
   String? _error;
   bool _enviando = false;
 
+  /// Candidatos marcados (elección de varios cargos) y de qué pregunta son.
+  final Set<int> _marcados = {};
+  int? _preguntaMarcada;
+
   @override
   Set<String> get eventosQueEscucha => const {'votacion', 'asistencia', 'asamblea', 'conectado'};
 
@@ -40,26 +44,35 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
       setState(() {
         _actual = VotacionActual.desde(r);
         _error = null;
+        final id = _actual!.pregunta?.id;
+        if (id != _preguntaMarcada) {
+          _preguntaMarcada = id;
+          _marcados.clear();
+        }
       });
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     }
   }
 
-  Future<void> _votar(Pregunta p, int opcion) async {
+  Future<void> _votar(Pregunta p, List<int> opciones) async {
     final a = _actual!;
+    final texto = opciones.map((i) => p.opciones[i]).join(', ');
     final ok = await confirmar(
       context,
       titulo: 'Confirmar voto',
-      mensaje: 'Vas a votar «${p.opciones[opcion]}» por ${_varios(a) ? 'los locales' : 'el local'} ${a.localNumero ?? ''} '
+      mensaje: 'Vas a votar ${opciones.length > 1 ? 'por: $texto' : '«$texto»'} por ${_varios(a) ? 'los locales' : 'el local'} ${a.localNumero ?? ''} '
           'con un coeficiente${_varios(a) ? ' total' : ''} de ${decimal(a.coeficiente)} %.\n\nUna vez enviado, el voto no se puede cambiar.',
       accion: 'Votar',
     );
     if (!ok) return;
     setState(() => _enviando = true);
     try {
-      await Api.i.post('/api/votacion/votar', {'pregunta_id': p.id, 'opcion': opcion});
-      if (mounted) mostrarMensaje(context, '¡Voto registrado: ${p.opciones[opcion]}!');
+      await Api.i.post('/api/votacion/votar', {
+        'pregunta_id': p.id,
+        if (p.variosCargos) 'opciones': opciones else 'opcion': opciones.first,
+      });
+      if (mounted) mostrarMensaje(context, '¡Voto registrado: $texto!');
       await _cargar();
     } on ApiError catch (e) {
       if (mounted) mostrarMensaje(context, e.mensaje, error: true);
@@ -208,27 +221,68 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                   Aviso(
                     icono: Icons.check_circle,
                     color: verdeOk,
-                    texto: '${_varios(a) ? 'Tus locales votaron' : 'Tu local votó'} «${p.opciones[a.miVoto!]}»'
+                    texto: '${_varios(a) ? 'Tus locales votaron' : 'Tu local votó'} «${a.textoMiVoto ?? p.opciones[a.miVoto!]}»'
                         '${a.horaMiVoto != null ? ' a las ${a.horaMiVoto}' : ''}',
                     detalle: 'Los resultados aparecen cuando se cierre la votación.',
                   )
                 else if (!a.puedeVotar)
                   Aviso(icono: Icons.info_outline, color: ambar, texto: a.motivo ?? 'No puedes votar en este momento.')
-                else ...[
+                else if (p.variosCargos) ...[
+                  Text(
+                    'Marca hasta ${p.cupos} candidatos (llevas ${_marcados.length}):',
+                    style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  const SizedBox(height: 10),
+                  for (var i = 0; i < p.opciones.length; i++)
+                    Padding(
+                      padding: EdgeInsets.zero,
+                      child: OpcionSeleccion(
+                        icono: Icons.person_outline,
+                        casilla: true,
+                        titulo: p.opciones[i],
+                        seleccionada: _marcados.contains(i),
+                        alTocar: () {
+                          setState(() {
+                            if (_marcados.contains(i)) {
+                              _marcados.remove(i);
+                            } else if (_marcados.length < p.cupos) {
+                              _marcados.add(i);
+                            } else {
+                              mostrarMensaje(context, 'Ya marcaste ${p.cupos}. Quita uno para marcar otro.', error: true);
+                            }
+                          });
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 56),
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                      onPressed: _enviando || _marcados.isEmpty
+                          ? null
+                          : () => _votar(p, (_marcados.toList()..sort())),
+                      icon: const Icon(Icons.how_to_vote),
+                      label: Text(_marcados.isEmpty
+                          ? 'Marca al menos un candidato'
+                          : 'Votar por ${_marcados.length} ${_marcados.length == 1 ? 'candidato' : 'candidatos'}'),
+                    ),
+                  ),
+                ] else ...[
                   Text('Elige tu respuesta:', style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 10),
                   for (var i = 0; i < p.opciones.length; i++)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: SizedBox(
-                        height: 56,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 56),
                         child: FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: colorOpcion(i),
                             foregroundColor: Colors.white,
                             textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                           ),
-                          onPressed: _enviando ? null : () => _votar(p, i),
+                          onPressed: _enviando ? null : () => _votar(p, [i]),
                           icon: const Icon(Icons.how_to_vote_outlined),
                           label: Text(p.opciones[i], overflow: TextOverflow.ellipsis),
                         ),

@@ -29,6 +29,9 @@ class Asistencia {
   final String registradoPor;
   final String? numero;
 
+  /// Hora en que se retiró («Me retiro»); null si sigue en la asamblea.
+  final String? salida;
+
   Asistencia({
     required this.id,
     required this.tipo,
@@ -38,8 +41,10 @@ class Asistencia {
     required this.hora,
     required this.registradoPor,
     this.numero,
+    this.salida,
   });
 
+  bool get retirado => salida != null;
   bool get esApoderado => tipo == 'apoderado';
   String get tipoTexto => esApoderado ? 'Apoderado' : 'Propietario';
   String get origenTexto => registradoPor == 'administradora' ? 'Administradora' : 'App';
@@ -55,6 +60,7 @@ class Asistencia {
       hora: _texto(j['hora']) ?? '',
       registradoPor: _texto(j['registrado_por']) ?? 'asistente',
       numero: _texto(j['numero']),
+      salida: _texto(j['salida']),
     );
   }
 }
@@ -78,7 +84,9 @@ class Local {
     required this.asistencia,
   });
 
-  bool get presente => asistencia != null;
+  /// Registró asistencia y no se ha retirado.
+  bool get presente => asistencia != null && !asistencia!.retirado;
+  bool get retirado => asistencia?.retirado == true;
 
   factory Local.desde(Map<String, dynamic> j) => Local(
         id: _entero(j['id']),
@@ -101,6 +109,10 @@ class Asamblea {
   final int asistentes;
   final List<String> ordenDia;
   final int? puntoActual;
+  final String? presidenteNombre;
+  final String? presidenteCedula;
+  final String? secretarioNombre;
+  final String? secretarioCedula;
 
   Asamblea({
     required this.id,
@@ -112,6 +124,10 @@ class Asamblea {
     this.asistentes = 0,
     this.ordenDia = const [],
     this.puntoActual,
+    this.presidenteNombre,
+    this.presidenteCedula,
+    this.secretarioNombre,
+    this.secretarioCedula,
   });
 
   bool get abierta => estado == 'abierta';
@@ -130,6 +146,10 @@ class Asamblea {
       asistentes: _entero(j['asistentes']),
       ordenDia: (_texto(j['orden_dia']) ?? '').split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList(),
       puntoActual: j['punto_actual'] == null ? null : _entero(j['punto_actual']),
+      presidenteNombre: _texto(j['presidente_nombre']),
+      presidenteCedula: _texto(j['presidente_cedula']),
+      secretarioNombre: _texto(j['secretario_nombre']),
+      secretarioCedula: _texto(j['secretario_cedula']),
     );
   }
 }
@@ -144,6 +164,7 @@ class Quorum {
   final double coeficientePresente;
   final double porcentaje;
   final bool hayQuorum;
+  final int retirados;
 
   Quorum({
     required this.asamblea,
@@ -155,6 +176,7 @@ class Quorum {
     required this.coeficientePresente,
     required this.porcentaje,
     required this.hayQuorum,
+    this.retirados = 0,
   });
 
   factory Quorum.desde(Map<String, dynamic> j) => Quorum(
@@ -167,6 +189,7 @@ class Quorum {
         coeficientePresente: _decimal(j['coeficiente_presente']),
         porcentaje: _decimal(j['porcentaje']),
         hayQuorum: j['hay_quorum'] == true,
+        retirados: _entero(j['retirados']),
       );
 }
 
@@ -216,6 +239,13 @@ class Resultados {
   final double faltanCoeficiente;
   final int? ganadora;
 
+  /// Elegidos (en elecciones). En una de varios cargos pueden ser varios.
+  final List<int> ganadores;
+  final int cupos;
+  final bool empate;
+
+  bool get esEleccion => mayoria == 'eleccion';
+
   Resultados({
     this.mayoria = 'simple',
     this.regla = '',
@@ -229,6 +259,9 @@ class Resultados {
     required this.faltanLocales,
     required this.faltanCoeficiente,
     required this.ganadora,
+    this.ganadores = const [],
+    this.cupos = 1,
+    this.empate = false,
   });
 
   static Resultados? desde(dynamic j) {
@@ -246,6 +279,9 @@ class Resultados {
       faltanLocales: _entero(j['faltan_locales']),
       faltanCoeficiente: _decimal(j['faltan_coeficiente']),
       ganadora: j['ganadora'] == null ? null : _entero(j['ganadora']),
+      ganadores: (j['ganadores'] as List? ?? const []).map(_entero).toList(),
+      cupos: j['cupos'] == null ? 1 : _entero(j['cupos']),
+      empate: j['empate'] == true,
     );
   }
 }
@@ -263,6 +299,9 @@ class Pregunta {
   final String regla;
   final int? duracionSegundos;
 
+  /// Cuántas personas se eligen (elección de varios cargos). En las demás preguntas es 1.
+  final int cupos;
+
   /// Segundos que le quedan a la votación abierta (null si no tiene tiempo).
   final int? segundosRestantes;
 
@@ -279,8 +318,10 @@ class Pregunta {
     this.regla = '',
     this.duracionSegundos,
     this.segundosRestantes,
+    this.cupos = 1,
   });
 
+  bool get variosCargos => cupos > 1;
   bool get abierta => estado == 'abierta';
   bool get cerrada => estado == 'cerrada';
   bool get sinAbrir => estado == 'creada';
@@ -301,6 +342,7 @@ class Pregunta {
       regla: _texto(j['regla']) ?? '',
       duracionSegundos: j['duracion_segundos'] == null ? null : _entero(j['duracion_segundos']),
       segundosRestantes: j['segundos_restantes'] == null ? null : _entero(j['segundos_restantes']),
+      cupos: j['cupos'] == null ? 1 : _entero(j['cupos']),
     );
   }
 }
@@ -313,6 +355,10 @@ class VotacionActual {
   final bool puedeVotar;
   final String? motivo;
   final int? miVoto;
+
+  /// Todas las opciones que marcó (elección de varios cargos) y su texto.
+  final List<int> miSeleccion;
+  final String? textoMiVoto;
   final String? horaMiVoto;
   final String? localNumero;
   final double coeficiente;
@@ -324,6 +370,8 @@ class VotacionActual {
     required this.puedeVotar,
     required this.motivo,
     required this.miVoto,
+    this.miSeleccion = const [],
+    this.textoMiVoto,
     required this.horaMiVoto,
     required this.localNumero,
     required this.coeficiente,
@@ -338,9 +386,95 @@ class VotacionActual {
       puedeVotar: j['puede_votar'] == true,
       motivo: _texto(j['motivo']),
       miVoto: voto is Map ? _entero(voto['opcion']) : null,
+      miSeleccion: voto is Map && voto['seleccion'] is List ? (voto['seleccion'] as List).map(_entero).toList() : const [],
+      textoMiVoto: voto is Map ? _texto(voto['texto']) : null,
       horaMiVoto: voto is Map ? _texto(voto['hora']) : null,
       localNumero: _texto(j['local_numero']),
       coeficiente: _decimal(j['coeficiente']),
     );
   }
+}
+
+/// Una persona en la fila para hablar (pedir la palabra).
+class Intervencion {
+  final int id;
+  final String locales;
+  final String nombre;
+  final String? tema;
+  final String estado;
+  final String? horaPedida;
+  final String? horaInicio;
+  final int? segundosRestantes;
+  final int? segundosHablados;
+
+  /// Solo para «mi» intervención: 0 = tengo la palabra, 1 = soy el siguiente, etc.
+  final int? posicion;
+
+  Intervencion({
+    required this.id,
+    required this.locales,
+    required this.nombre,
+    this.tema,
+    required this.estado,
+    this.horaPedida,
+    this.horaInicio,
+    this.segundosRestantes,
+    this.segundosHablados,
+    this.posicion,
+  });
+
+  bool get hablando => estado == 'hablando';
+
+  static Intervencion? desde(dynamic j) {
+    if (j is! Map) return null;
+    return Intervencion(
+      id: _entero(j['id']),
+      locales: _texto(j['locales']) ?? '',
+      nombre: _texto(j['nombre']) ?? '',
+      tema: _texto(j['tema']),
+      estado: _texto(j['estado']) ?? 'esperando',
+      horaPedida: _texto(j['hora_pedida']),
+      horaInicio: _texto(j['hora_inicio']),
+      segundosRestantes: j['segundos_restantes'] == null ? null : _entero(j['segundos_restantes']),
+      segundosHablados: j['segundos_hablados'] == null ? null : _entero(j['segundos_hablados']),
+      posicion: j['posicion'] == null ? null : _entero(j['posicion']),
+    );
+  }
+}
+
+/// Estado de la fila para hablar.
+class EstadoPalabra {
+  final Asamblea? asamblea;
+  final int duracionSegundos;
+  final Intervencion? actual;
+  final List<Intervencion> fila;
+  final List<Intervencion> terminadas;
+  final Intervencion? mia;
+  final int enFila;
+  final bool puedePedir;
+
+  EstadoPalabra({
+    required this.asamblea,
+    required this.duracionSegundos,
+    required this.actual,
+    required this.fila,
+    required this.terminadas,
+    required this.mia,
+    required this.enFila,
+    required this.puedePedir,
+  });
+
+  static List<Intervencion> _lista(dynamic l) =>
+      (l as List? ?? const []).map(Intervencion.desde).whereType<Intervencion>().toList();
+
+  factory EstadoPalabra.desde(Map<String, dynamic> j) => EstadoPalabra(
+        asamblea: Asamblea.desde(j['asamblea']),
+        duracionSegundos: _entero(j['duracion_segundos']),
+        actual: Intervencion.desde(j['actual']),
+        fila: _lista(j['fila']),
+        terminadas: _lista(j['terminadas']),
+        mia: Intervencion.desde(j['mia']),
+        enFila: _entero(j['en_fila']),
+        puedePedir: j['puede_pedir'] == true,
+      );
 }
