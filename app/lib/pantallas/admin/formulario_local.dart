@@ -25,6 +25,7 @@ class _FormularioLocalPantallaState extends State<FormularioLocalPantalla> {
   late final TextEditingController _apoCedula;
   bool _guardando = false;
   String? _error;
+  String? _pin;
 
   bool get _editando => widget.local != null;
 
@@ -38,6 +39,23 @@ class _FormularioLocalPantallaState extends State<FormularioLocalPantalla> {
     _propCedula = TextEditingController(text: l?.propietario.cedula ?? '');
     _apoNombre = TextEditingController(text: l?.apoderado?.nombre ?? '');
     _apoCedula = TextEditingController(text: l?.apoderado?.cedula ?? '');
+    _pin = l?.pin;
+  }
+
+  Future<void> _nuevoPin() async {
+    final ok = await confirmar(
+      context,
+      titulo: 'PIN nuevo para el local ${widget.local!.numero}',
+      mensaje: 'El PIN actual deja de servir. Úsalo si la persona perdió su PIN o si alguien más lo conoce.',
+      accion: 'Generar',
+    );
+    if (!ok) return;
+    try {
+      final r = await Api.i.post('/api/admin/locales/${widget.local!.id}/pin');
+      if (mounted) setState(() => _pin = '${r['pin']}');
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    }
   }
 
   @override
@@ -146,6 +164,17 @@ class _FormularioLocalPantallaState extends State<FormularioLocalPantalla> {
                         ),
                       ],
                     ),
+                    if (_editando) ...[
+                      const SizedBox(height: 14),
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.pin_outlined),
+                          title: Text('PIN: ${_pin ?? 'sin PIN'}', style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+                          subtitle: const Text('Lo necesita para entrar a la app. No lo compartas con otros.'),
+                          trailing: TextButton(onPressed: _nuevoPin, child: const Text('Generar otro')),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 22),
                     Text('Propietario', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 10),

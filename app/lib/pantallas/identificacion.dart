@@ -24,6 +24,8 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
   final _nombres = TextEditingController();
   final _apellidos = TextEditingController();
   final _cedula = TextEditingController();
+  final _pin = TextEditingController();
+  late final bool _exigePin;
   bool _enviando = false;
   String? _error;
 
@@ -32,6 +34,7 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
     super.initState();
     _local = Local.desde(Map<String, dynamic>.from(widget.datos['local'] as Map));
     _asamblea = Asamblea.desde(widget.datos['asamblea']);
+    _exigePin = widget.datos['exigir_pin'] == true;
   }
 
   @override
@@ -39,6 +42,7 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
     _nombres.dispose();
     _apellidos.dispose();
     _cedula.dispose();
+    _pin.dispose();
     super.dispose();
   }
 
@@ -46,6 +50,13 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
 
   Future<void> _ingresar() async {
     final cuerpo = <String, dynamic>{'numero': _local.numero, 'tipo': _tipo};
+    if (_exigePin) {
+      if (_pin.text.trim().length < 4) {
+        setState(() => _error = 'Escribe el PIN de 4 dígitos del local ${_local.numero}.');
+        return;
+      }
+      cuerpo['pin'] = _pin.text.trim();
+    }
     if (_tipo == 'apoderado') {
       final nombres = _limpio(_nombres);
       final apellidos = _limpio(_apellidos);
@@ -125,7 +136,9 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
                     icono: Icons.check_circle,
                     color: verdeOk,
                     texto: 'Este local ya registró asistencia a las ${yaRegistrado.hora}',
-                    detalle: '${yaRegistrado.tipoTexto}: ${yaRegistrado.nombre}',
+                    detalle: yaRegistrado.nombre.isEmpty
+                        ? 'Registrado como ${yaRegistrado.tipoTexto.toLowerCase()}.'
+                        : '${yaRegistrado.tipoTexto}: ${yaRegistrado.nombre}',
                   )
                 else
                   Aviso(
@@ -218,6 +231,39 @@ class _IdentificacionPantallaState extends State<IdentificacionPantalla> {
                           ),
                         ),
                 ),
+                if (_exigePin) ...[
+                  const SizedBox(height: 14),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('PIN del local ${_local.numero}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Es el código de 4 dígitos que te entregó la administración con la convocatoria.',
+                            style: TextStyle(color: colores.onSurfaceVariant),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _pin,
+                            keyboardType: TextInputType.number,
+                            obscureText: true,
+                            maxLength: 6,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 24, letterSpacing: 10, fontWeight: FontWeight.w800),
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                            decoration: const InputDecoration(counterText: '', hintText: '••••', prefixIcon: Icon(Icons.pin_outlined)),
+                            onSubmitted: (_) {
+                              if (!_enviando) _ingresar();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: 14),
                   Aviso(icono: Icons.error_outline, color: colores.error, texto: _error!),

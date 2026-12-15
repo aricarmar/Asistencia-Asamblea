@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../modelos.dart';
@@ -300,6 +302,8 @@ class TarjetaLocal extends StatelessWidget {
                     : 'Apoderado',
                 valor: '${local.apoderado!.nombre}\nC.C. ${local.apoderado!.cedula}',
               ),
+            if (local.pin != null)
+              Dato(icono: Icons.pin_outlined, etiqueta: 'PIN del local (no lo compartas)', valor: local.pin!),
             if (mostrarAsistencia) ...[
               const SizedBox(height: 10),
               a != null
@@ -542,7 +546,10 @@ Color colorOpcion(int indice) => coloresOpciones[indice % coloresOpciones.length
 class BarrasResultados extends StatelessWidget {
   final Resultados resultados;
   final bool mostrarFaltantes;
-  const BarrasResultados({super.key, required this.resultados, this.mostrarFaltantes = true});
+
+  /// true mientras la votación sigue abierta (el resultado todavía puede cambiar).
+  final bool parcial;
+  const BarrasResultados({super.key, required this.resultados, this.mostrarFaltantes = true, this.parcial = false});
 
   @override
   Widget build(BuildContext context) {
@@ -551,6 +558,13 @@ class BarrasResultados extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (r.aprobada != null) ...[
+          FranjaDecision(resultados: r, parcial: parcial),
+          const SizedBox(height: 14),
+        ] else if (r.regla.isNotEmpty) ...[
+          Text(r.regla, style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+        ],
         for (final o in r.opciones) ...[
           Row(
             children: [
@@ -605,6 +619,198 @@ class BarrasResultados extends StatelessWidget {
             style: TextStyle(color: colores.onSurfaceVariant, fontWeight: FontWeight.w600),
           ),
       ],
+    );
+  }
+}
+
+
+/// «APROBADA» / «NO APROBADA» según el tipo de decisión.
+class FranjaDecision extends StatelessWidget {
+  final Resultados resultados;
+  final bool parcial;
+  final double tamano;
+  const FranjaDecision({super.key, required this.resultados, this.parcial = false, this.tamano = 18});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = resultados;
+    final aprobada = r.aprobada == true;
+    final color = aprobada ? verdeOk : Colores.rojo;
+    final titulo = parcial
+        ? (aprobada ? 'Por ahora: SE APRUEBA' : 'Por ahora: NO ALCANZA')
+        : (aprobada ? 'APROBADA' : 'NO APROBADA');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: color.withAlpha(parcial ? 22 : 36),
+        borderRadius: BorderRadius.circular(Radios.fila),
+        border: Border.all(color: color, width: parcial ? 1 : 2),
+      ),
+      child: Row(
+        children: [
+          Icon(aprobada ? Icons.verified : Icons.cancel_outlined, color: color, size: tamano + 10),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titulo, style: TextStyle(color: color, fontWeight: FontWeight.w900, fontSize: tamano)),
+                Text(
+                  '${r.regla}${r.porcentajeFavor != null ? ' · A favor: ${decimal(r.porcentajeFavor, decimales: 2)} %' : ''}',
+                  style: TextStyle(fontSize: tamano * 0.7),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Cuenta regresiva de una votación con tiempo (mm:ss). Se vuelve roja en los últimos 15 segundos.
+class CuentaRegresiva extends StatefulWidget {
+  final int segundos;
+  final double tamano;
+  final Color? color;
+  const CuentaRegresiva({super.key, required this.segundos, this.tamano = 16, this.color});
+
+  @override
+  State<CuentaRegresiva> createState() => _CuentaRegresivaState();
+}
+
+class _CuentaRegresivaState extends State<CuentaRegresiva> {
+  late DateTime _fin;
+  Timer? _reloj;
+  int _quedan = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _reiniciar();
+  }
+
+  @override
+  void didUpdateWidget(CuentaRegresiva anterior) {
+    super.didUpdateWidget(anterior);
+    if (anterior.segundos != widget.segundos) _reiniciar();
+  }
+
+  void _reiniciar() {
+    _fin = DateTime.now().add(Duration(seconds: widget.segundos));
+    _quedan = widget.segundos;
+    _reloj?.cancel();
+    _reloj = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      var q = _fin.difference(DateTime.now()).inSeconds;
+      if (q < 0) q = 0;
+      if (q != _quedan && mounted) setState(() => _quedan = q);
+      if (q <= 0) _reloj?.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _reloj?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = (_quedan ~/ 60).toString().padLeft(2, '0');
+    final sg = (_quedan % 60).toString().padLeft(2, '0');
+    final urgente = _quedan <= 15;
+    final color = urgente ? Colores.rojo : (widget.color ?? Theme.of(context).colorScheme.onSurface);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.timer_outlined, color: color, size: widget.tamano + 4),
+        const SizedBox(width: 6),
+        Text(
+          _quedan <= 0 ? 'Tiempo terminado' : '$m:$sg',
+          style: TextStyle(
+            color: color,
+            fontSize: widget.tamano,
+            fontWeight: FontWeight.w900,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Orden del día con el punto actual resaltado. Si [alTocar] no es null, se puede marcar el punto actual.
+class TarjetaOrdenDia extends StatelessWidget {
+  final List<String> puntos;
+  final int? actual;
+  final ValueChanged<int?>? alTocar;
+  const TarjetaOrdenDia({super.key, required this.puntos, this.actual, this.alTocar});
+
+  @override
+  Widget build(BuildContext context) {
+    final colores = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.list_alt, color: colores.primary),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('Orden del día', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+                if (alTocar != null && actual != null)
+                  TextButton(onPressed: () => alTocar!(null), child: const Text('Quitar marca')),
+              ],
+            ),
+            if (alTocar != null)
+              Text('Toca el punto que se está tratando; todos lo verán resaltado.',
+                  style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5)),
+            const SizedBox(height: 8),
+            for (var i = 0; i < puntos.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Material(
+                  color: i == actual ? colores.primaryContainer : Colors.transparent,
+                  borderRadius: BorderRadius.circular(Radios.fila),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(Radios.fila),
+                    onTap: alTocar == null ? null : () => alTocar!(i),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 28,
+                            child: Text(
+                              '${i + 1}.',
+                              style: TextStyle(fontWeight: FontWeight.w800, color: i == actual ? colores.primary : null),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              puntos[i],
+                              style: TextStyle(fontWeight: i == actual ? FontWeight.w800 : FontWeight.w500),
+                            ),
+                          ),
+                          if (i == actual)
+                            Container(
+                              margin: const EdgeInsets.only(left: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(color: colores.primary, borderRadius: BorderRadius.circular(20)),
+                              child: Text('AHORA', style: TextStyle(color: colores.onPrimary, fontSize: 11, fontWeight: FontWeight.w800)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

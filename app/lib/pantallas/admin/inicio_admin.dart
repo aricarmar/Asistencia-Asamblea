@@ -9,6 +9,7 @@ import '../salir.dart';
 import 'asambleas_tab.dart';
 import 'asistencia_tab.dart';
 import 'compartir.dart';
+import 'proyeccion.dart';
 import 'locales_tab.dart';
 import 'quorum_tab.dart';
 import 'votaciones_tab.dart';
@@ -131,8 +132,10 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
             children: [
               Text(
                 existe
-                    ? 'La persona de logística entra con el usuario «logistica». Escribe una contraseña nueva solo si quieres cambiarla.'
-                    : 'Crea la cuenta para la persona de logística. Entrará por «Ingreso de administración y logística» con el usuario «logistica».',
+                    ? 'Logística entra escribiendo «logistica» en la casilla del número de local, y luego su contraseña. '
+                        'Escribe una contraseña nueva solo si quieres cambiarla.'
+                    : 'Crea la cuenta para la persona de logística. Entrará escribiendo «logistica» en la casilla del '
+                        'número de local, y luego la contraseña.',
               ),
               const SizedBox(height: 14),
               TextField(controller: nombre, decoration: const InputDecoration(labelText: 'Nombre de quien hace la logística')),
@@ -177,8 +180,76 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
     if (ok && mounted) abrirEnlace(context, Api.i.informe('/api/admin/respaldo/importar'));
   }
 
+  /// Ajustes de seguridad: pedir PIN y máximo de locales por persona.
+  Future<void> _configuracion() async {
+    Map<String, dynamic> c;
+    try {
+      c = await Api.i.get('/api/admin/configuracion');
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+      return;
+    }
+    if (!mounted) return;
+    var exigirPin = c['exigir_pin'] != false;
+    final maximo = TextEditingController(text: '${c['max_locales_por_persona'] ?? 0}');
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (contexto) => StatefulBuilder(
+        builder: (contexto, actualizar) => AlertDialog(
+          title: const Text('Configuración'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: exigirPin,
+                  onChanged: (v) => actualizar(() => exigirPin = v),
+                  title: const Text('Pedir el PIN del local al ingresar'),
+                  subtitle: const Text('Recomendado: así nadie puede entrar ni votar por un local ajeno. '
+                      'Imprime las tarjetas de PIN en Locales.'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: maximo,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Máximo de locales por persona (con poder)',
+                    helperText: '0 = sin límite. Úsalo si el reglamento limita los poderes.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(contexto, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(contexto, true), child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+    if (guardar != true) return;
+    try {
+      await Api.i.put('/api/admin/configuracion', {
+        'exigir_pin': exigirPin,
+        'max_locales_por_persona': int.tryParse(maximo.text.trim()) ?? 0,
+      });
+      if (mounted) mostrarMensaje(context, 'Configuración guardada.');
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    }
+  }
+
   void _opcion(String v) {
     switch (v) {
+      case 'proyectar':
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const ProyeccionPantalla()));
+        break;
+      case 'configuracion':
+        _configuracion();
+        break;
       case 'compartir':
         Navigator.push(context, MaterialPageRoute(builder: (_) => const CompartirPantalla()));
         break;
@@ -243,9 +314,18 @@ class _InicioAdminPantallaState extends State<InicioAdminPantalla> {
                 ),
               ),
               const PopupMenuItem(
+                value: 'proyectar',
+                child: ListTile(leading: Icon(Icons.tv), title: Text('Pantalla para proyectar'), contentPadding: EdgeInsets.zero),
+              ),
+              const PopupMenuItem(
                 value: 'compartir',
                 child: ListTile(leading: Icon(Icons.qr_code_2), title: Text('Compartir la app'), contentPadding: EdgeInsets.zero),
               ),
+              if (Api.i.esAdmin)
+                const PopupMenuItem(
+                  value: 'configuracion',
+                  child: ListTile(leading: Icon(Icons.settings), title: Text('Configuración'), contentPadding: EdgeInsets.zero),
+                ),
               if (Api.i.esAdmin)
                 const PopupMenuItem(
                   value: 'logistica',

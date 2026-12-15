@@ -51,8 +51,8 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
     final ok = await confirmar(
       context,
       titulo: 'Confirmar voto',
-      mensaje: 'Vas a votar «${p.opciones[opcion]}» por el local ${a.localNumero ?? ''} '
-          'con un coeficiente de ${decimal(a.coeficiente)} %.\n\nUna vez enviado, el voto no se puede cambiar.',
+      mensaje: 'Vas a votar «${p.opciones[opcion]}» por ${_varios(a) ? 'los locales' : 'el local'} ${a.localNumero ?? ''} '
+          'con un coeficiente${_varios(a) ? ' total' : ''} de ${decimal(a.coeficiente)} %.\n\nUna vez enviado, el voto no se puede cambiar.',
       accion: 'Votar',
     );
     if (!ok) return;
@@ -68,6 +68,8 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
       if (mounted) setState(() => _enviando = false);
     }
   }
+
+  bool _varios(VotacionActual a) => (a.localNumero ?? '').contains(',');
 
   @override
   Widget build(BuildContext context) {
@@ -161,6 +163,18 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                   p.texto,
                   style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800),
                 ),
+                if (p.regla.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(p.regla, style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                ],
+                if (p.segundosRestantes != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(30)),
+                    child: CuentaRegresiva(segundos: p.segundosRestantes!, color: Colores.verdeOscuro),
+                  ),
+                ],
               ],
             ),
           ),
@@ -182,7 +196,7 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Tu voto vale ${decimal(a.coeficiente)} % · Local ${a.localNumero}',
+                            'Tu voto vale ${decimal(a.coeficiente)} % · ${_varios(a) ? 'Locales' : 'Local'} ${a.localNumero}',
                             style: TextStyle(fontWeight: FontWeight.w800, color: colores.onPrimaryContainer),
                           ),
                         ),
@@ -194,7 +208,8 @@ class _VotacionPestanaState extends State<VotacionPestana> with RefrescoEnVivo<V
                   Aviso(
                     icono: Icons.check_circle,
                     color: verdeOk,
-                    texto: 'Tu local votó «${p.opciones[a.miVoto!]}»${a.horaMiVoto != null ? ' a las ${a.horaMiVoto}' : ''}',
+                    texto: '${_varios(a) ? 'Tus locales votaron' : 'Tu local votó'} «${p.opciones[a.miVoto!]}»'
+                        '${a.horaMiVoto != null ? ' a las ${a.horaMiVoto}' : ''}',
                     detalle: 'Los resultados aparecen cuando se cierre la votación.',
                   )
                 else if (!a.puedeVotar)

@@ -8,6 +8,20 @@ import '../../tema.dart';
 import '../../util.dart';
 import '../../widgets/comunes.dart';
 
+/// Enlace para entrar a la app: en modo sin internet, la dirección del computador en el Wi-Fi;
+/// si no, la página web pública.
+Future<String> enlaceParaEntrar() async {
+  try {
+    final r = await Api.i.get('/api/red');
+    final lista = (r['direcciones'] as List? ?? const []).map((e) => '$e').toList();
+    if (r['modo_local'] == true) {
+      if (lista.isNotEmpty) return lista.first;
+      return kIsWeb ? '${Uri.base.origin}/' : Api.i.baseUrl;
+    }
+  } catch (_) {}
+  return Api.urlWeb;
+}
+
 /// Pantalla para compartir la app: código QR para escanear y enlaces para enviar por WhatsApp.
 class CompartirPantalla extends StatefulWidget {
   const CompartirPantalla({super.key});

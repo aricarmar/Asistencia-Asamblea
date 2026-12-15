@@ -2,6 +2,7 @@
 const { consulta, transaccion } = require('./bd');
 const { firmar, compararClave, cifrarClave } = require('./token');
 const tiempoReal = require('./tiempo_real');
+const { leerConfiguracion } = require('./configuracion');
 const {
   ErrorApi,
   normalizarNumero,
@@ -20,11 +21,11 @@ const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Cent
 const ROLES_ASISTENTE = ['propietario', 'apoderado'];
 
 const CAMPOS_LOCAL = `l.id, l.numero, l.coeficiente::float8 AS coeficiente, l.propietario_nombre, l.propietario_cedula,
-  l.apoderado_nombre, l.apoderado_cedula, l.apoderado_registrado_por, l.activo`;
+  l.apoderado_nombre, l.apoderado_cedula, l.apoderado_registrado_por, l.activo, l.pin`;
 
 const CAMPOS_ASAMBLEA = `id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado,
   to_char(abierta_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_apertura,
-  to_char(cerrada_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_cierre`;
+  to_char(cerrada_en AT TIME ZONE '${ZONA}', 'HH24:MI') AS hora_cierre, orden_dia, punto_actual`;
 
 const CAMPOS_ASISTENCIA = `a.id, a.asamblea_id, a.local_id, a.tipo, a.asistente_nombre, a.asistente_cedula,
   a.coeficiente::float8 AS coeficiente, a.registrado_por, a.hora_ingreso,
@@ -59,7 +60,65 @@ function presentarLocal(l, completo, asistencia = null) {
       : null,
     activo: l.activo,
     asistencia: presentarAsistencia(asistencia, completo),
+    // El PIN solo lo ven la administradora y logística (para ayudar a quien lo perdió).
+    pin: completo ? l.pin || null : undefined,
   };
+}
+
+// ---------- Sesión de propietarios y apoderados (pueden tener varios locales) ----------
+
+function localesDeSesion(sesion) {
+  if (Array.isArray(sesion.locales) && sesion.locales.length) return sesion.locales;
+  return sesion.local_id ? [{ id: sesion.local_id, tipo: sesion.rol }] : [];
+}
+
+function firmarSesion(rol, locales, nombre, cedula) {
+  return firmar({ rol, local_id: locales[0].id, locales, nombre, cedula });
+}
+
+// ---------- PIN del local ----------
+
+const MAX_INTENTOS_PIN = 5;
+const BLOQUEO_PIN_MS = 5 * 60 * 1000;
+const intentosPin = new Map();
+
+function verificarPin(local, pin, configuracion) {
+  if (!configuracion.exigir_pin) return;
+  const ahora = Date.now();
+  let registro = intentosPin.get(local.id);
+  if (registro && registro.hasta && registro.hasta <= ahora) registro = null;
+  if (registro && registro.hasta > ahora) {
+    const minutos = Math.ceil((registro.hasta - ahora) / 60000);
+    throw new ErrorApi(429, `Demasiados intentos con el local ${local.numero}. Espera ${minutos} minuto(s) o pide ayuda a logística.`);
+  }
+  const escrito = String(pin ?? '').replace(/\D/g, '');
+  if (!escrito) throw new ErrorApi(400, `Escribe el PIN del local ${local.numero}. Te lo entregó la administración con la convocatoria.`);
+  if (escrito === String(local.pin || '')) {
+    intentosPin.delete(local.id);
+    return;
+  }
+  const fallos = (registro ? registro.fallos : 0) + 1;
+  if (fallos >= MAX_INTENTOS_PIN) {
+    intentosPin.set(local.id, { fallos: 0, hasta: ahora + BLOQUEO_PIN_MS });
+    throw new ErrorApi(429, `PIN incorrecto. El local ${local.numero} quedó bloqueado 5 minutos. Pide ayuda a logística.`);
+  }
+  intentosPin.set(local.id, { fallos, hasta: 0 });
+  const quedan = MAX_INTENTOS_PIN - fallos;
+  throw new ErrorApi(403, `El PIN del local ${local.numero} no es correcto. Te ${quedan === 1 ? 'queda 1 intento' : `quedan ${quedan} intentos`}.`);
+}
+
+// Límite de locales que una misma persona puede representar como apoderada (0 = sin límite).
+async function revisarLimitePoderes(bd, asamblea, localId, cedula, configuracion) {
+  const maximo = configuracion.max_locales_por_persona;
+  if (!maximo || !asamblea) return;
+  const { rows } = await bd.query(
+    `SELECT COUNT(*)::int AS total FROM asistencias
+     WHERE asamblea_id = $1 AND tipo = 'apoderado' AND asistente_cedula = $2 AND local_id <> $3`,
+    [asamblea.id, cedula, localId]
+  );
+  if (rows[0].total >= maximo) {
+    throw new ErrorApi(409, `Una persona puede representar máximo ${maximo} ${maximo === 1 ? 'local' : 'locales'} como apoderada.`);
+  }
 }
 
 // ---------- Consultas comunes ----------
@@ -193,19 +252,50 @@ async function salud() {
 }
 
 // Paso 1 del ingreso: muestra a quién pertenece el local (con la cédula oculta).
+// Antes de iniciar sesión solo se muestra lo mínimo para confirmar el local:
+// sin datos del apoderado y sin el nombre de quien registró la asistencia.
+function presentarLocalPublico(local, asistencia) {
+  return {
+    id: local.id,
+    numero: local.numero,
+    coeficiente: local.coeficiente,
+    propietario: { nombre: local.propietario_nombre, cedula: ocultarCedula(local.propietario_cedula) },
+    apoderado: null,
+    tiene_apoderado: Boolean(local.apoderado_nombre),
+    activo: local.activo,
+    asistencia: asistencia ? { id: asistencia.id, tipo: asistencia.tipo, hora: asistencia.hora } : null,
+  };
+}
+
 async function consultarLocalPublico({ parametros }) {
   const local = await buscarLocalPorNumero(parametros.numero);
   const asamblea = await asambleaAbierta();
   const asistencia = asamblea ? await asistenciaDeLocal(asamblea.id, local.id) : null;
-  return { local: presentarLocal(local, false, asistencia), asamblea };
+  const configuracion = await leerConfiguracion();
+  return { local: presentarLocalPublico(local, asistencia), asamblea, exigir_pin: configuracion.exigir_pin };
+}
+
+// Una sola casilla de ingreso: si lo escrito es el usuario de la administradora o de logística,
+// la app pide la contraseña; si no, se busca como número de local.
+async function identificar({ parametros }) {
+  const texto = String(parametros.texto || '').trim().toLowerCase();
+  if (texto) {
+    const { rows } = await consulta('SELECT usuario, rol FROM administradores WHERE usuario = $1', [texto]);
+    if (rows[0]) return { tipo: 'personal', usuario: rows[0].usuario, rol: rows[0].rol === 'logistica' ? 'logistica' : 'administradora' };
+  }
+  const datos = await consultarLocalPublico({ parametros: { numero: parametros.texto } });
+  return { tipo: 'local', ...datos };
 }
 
 // Paso 2 del ingreso: el propietario o el apoderado entra y queda registrado.
 async function ingresarConLocal({ cuerpo }) {
   const tipo = String(cuerpo.tipo || '').toLowerCase();
+  const configuracion = await leerConfiguracion();
+  verificarPin(await buscarLocalPorNumero(cuerpo.numero), cuerpo.pin, configuracion);
   const resultado = await transaccion(async (bd) => {
     const local = await buscarLocalPorNumero(cuerpo.numero, bd);
     const persona = personaQueAsiste(local, tipo, cuerpo.apoderado_nombre, cuerpo.apoderado_cedula);
+    if (tipo === 'apoderado') await revisarLimitePoderes(bd, await asambleaAbierta(bd), local.id, persona.cedula, configuracion);
     if (tipo === 'apoderado' && persona.apoderadoNuevo) {
       await guardarApoderado(bd, local.id, persona.nombre, persona.cedula, 'apoderado');
       local.apoderado_nombre = persona.nombre;
@@ -224,14 +314,58 @@ async function ingresarConLocal({ cuerpo }) {
 
   const { local, persona, asamblea, registro } = resultado;
   if (registro.nueva) tiempoReal.avisar('asistencia', { local: local.numero });
-  const token = firmar({ rol: tipo, local_id: local.id, nombre: persona.nombre, cedula: persona.cedula });
+  const token = firmarSesion(tipo, [{ id: local.id, tipo }], persona.nombre, persona.cedula);
+  const presentado = presentarLocal(local, false, registro.asistencia);
   return {
     token,
     rol: tipo,
     nombre: persona.nombre,
-    local: presentarLocal(local, false, registro.asistencia),
+    local: presentado,
+    locales: [presentado],
     asamblea,
     asistencia_nueva: registro.nueva,
+  };
+}
+
+// Quien representa varios locales los agrega a su sesión (cada uno con su PIN) y vota una sola vez por todos.
+async function agregarLocal({ sesion, cuerpo }) {
+  if (!ROLES_ASISTENTE.includes(sesion.rol)) throw new ErrorApi(403, 'Esta opción es para propietarios y apoderados.');
+  const tipo = String(cuerpo.tipo || '').toLowerCase();
+  if (!ROLES_ASISTENTE.includes(tipo)) throw new ErrorApi(400, 'Indica si eres el propietario o el apoderado de ese local.');
+  const actuales = localesDeSesion(sesion);
+  if (actuales.length >= 30) throw new ErrorApi(409, 'Ya tienes el máximo de locales en tu sesión.');
+  const configuracion = await leerConfiguracion();
+  const buscado = await buscarLocalPorNumero(cuerpo.numero);
+  if (actuales.some((l) => l.id === buscado.id)) throw new ErrorApi(409, `El local ${buscado.numero} ya está en tu sesión.`);
+  verificarPin(buscado, cuerpo.pin, configuracion);
+
+  const resultado = await transaccion(async (bd) => {
+    const local = await buscarLocalPorNumero(cuerpo.numero, bd);
+    let nombre = local.propietario_nombre;
+    let cedula = local.propietario_cedula;
+    const asamblea = await asambleaAbierta(bd);
+    if (tipo === 'apoderado') {
+      nombre = sesion.nombre;
+      cedula = sesion.cedula;
+      await revisarLimitePoderes(bd, asamblea, local.id, cedula, configuracion);
+      if (local.apoderado_nombre !== nombre || local.apoderado_cedula !== cedula) {
+        await guardarApoderado(bd, local.id, nombre, cedula, 'apoderado');
+      }
+    }
+    let registro = { nueva: false, asistencia: null };
+    if (asamblea) {
+      registro = await registrarAsistencia(bd, { asamblea, local, tipo, nombre, cedula, registradoPor: 'asistente' });
+    }
+    return { local, registro };
+  });
+  if (resultado.registro.nueva) tiempoReal.avisar('asistencia', { local: resultado.local.numero });
+  const locales = [...actuales, { id: resultado.local.id, tipo }];
+  return {
+    token: firmarSesion(sesion.rol, locales, sesion.nombre, sesion.cedula),
+    rol: sesion.rol,
+    nombre: sesion.nombre,
+    local: presentarLocal(resultado.local, false, resultado.registro.asistencia),
+    asistencia_nueva: resultado.registro.nueva,
   };
 }
 
@@ -253,15 +387,23 @@ async function miSesion({ sesion }) {
   if (sesion.rol === 'administradora' || sesion.rol === 'logistica') {
     return { rol: sesion.rol, nombre: sesion.nombre, asamblea: await asambleaAbierta() };
   }
-  const { rows } = await consulta(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.id = $1`, [sesion.local_id]);
-  if (!rows[0] || !rows[0].activo) throw new ErrorApi(401, 'Tu local ya no está registrado. Vuelve a ingresar.');
+  const ids = localesDeSesion(sesion).map((l) => l.id);
+  const { rows } = await consulta(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.id = ANY($1::int[]) AND l.activo`, [ids]);
+  if (!rows.length) throw new ErrorApi(401, 'Tu local ya no está registrado. Vuelve a ingresar.');
+  const ordenados = ids.map((id) => rows.find((r) => r.id === id)).filter(Boolean);
   const asamblea = await asambleaAbierta();
-  const asistencia = asamblea ? await asistenciaDeLocal(asamblea.id, rows[0].id) : null;
+  const locales = [];
+  for (const l of ordenados) {
+    const asistencia = asamblea ? await asistenciaDeLocal(asamblea.id, l.id) : null;
+    locales.push(presentarLocal(l, false, asistencia));
+  }
   return {
     rol: sesion.rol,
     nombre: sesion.nombre,
     cedula: ocultarCedula(sesion.cedula),
-    local: presentarLocal(rows[0], false, asistencia),
+    local: locales[0],
+    locales,
+    coeficiente_total: Number(locales.reduce((s, l) => s + l.coeficiente, 0).toFixed(6)),
     asamblea,
   };
 }
@@ -269,17 +411,27 @@ async function miSesion({ sesion }) {
 // Para quien ingresó antes de que la administradora abriera la asamblea.
 async function registrarMiAsistencia({ sesion }) {
   if (!ROLES_ASISTENTE.includes(sesion.rol)) throw new ErrorApi(403, 'Esta opción es para propietarios y apoderados.');
-  const registro = await transaccion(async (bd) => {
+  const registros = await transaccion(async (bd) => {
     const asamblea = await asambleaAbierta(bd);
     if (!asamblea) throw new ErrorApi(409, 'Todavía no hay una asamblea abierta. Espera a que la administradora la abra.');
-    const { rows } = await bd.query(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.id = $1 AND l.activo`, [sesion.local_id]);
-    if (!rows[0]) throw new ErrorApi(401, 'Tu local ya no está registrado. Vuelve a ingresar.');
-    return registrarAsistencia(bd, {
-      asamblea, local: rows[0], tipo: sesion.rol, nombre: sesion.nombre, cedula: sesion.cedula, registradoPor: 'asistente',
-    });
+    const lista = [];
+    for (const { id, tipo } of localesDeSesion(sesion)) {
+      const { rows } = await bd.query(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.id = $1 AND l.activo`, [id]);
+      if (!rows[0]) continue;
+      const propio = tipo === 'propietario';
+      lista.push(await registrarAsistencia(bd, {
+        asamblea, local: rows[0], tipo,
+        nombre: propio ? rows[0].propietario_nombre : sesion.nombre,
+        cedula: propio ? rows[0].propietario_cedula : sesion.cedula,
+        registradoPor: 'asistente',
+      }));
+    }
+    if (!lista.length) throw new ErrorApi(401, 'Tu local ya no está registrado. Vuelve a ingresar.');
+    return lista;
   });
-  if (registro.nueva) tiempoReal.avisar('asistencia');
-  return { asistencia_nueva: registro.nueva, asistencia: presentarAsistencia(registro.asistencia, false) };
+  const nuevas = registros.filter((r) => r.nueva).length;
+  if (nuevas) tiempoReal.avisar('asistencia');
+  return { asistencia_nueva: nuevas > 0, nuevas, asistencia: presentarAsistencia(registros[0].asistencia, false) };
 }
 
 async function verQuorum({ consultaUrl }) {
@@ -290,6 +442,10 @@ async function verQuorum({ consultaUrl }) {
 async function buscarLocal({ parametros, sesion, consultaUrl }) {
   const completo = sesion.rol === 'administradora' || sesion.rol === 'logistica';
   const local = await buscarLocalPorNumero(parametros.numero);
+  // Cada propietario o apoderado solo puede ver su propio local.
+  if (!completo && !localesDeSesion(sesion).some((l) => l.id === local.id)) {
+    throw new ErrorApi(403, 'Solo puedes ver la información de tu local.');
+  }
   const asamblea = await asambleaElegida(consultaUrl.get('asamblea_id'));
   const asistencia = asamblea ? await asistenciaDeLocal(asamblea.id, local.id) : null;
   return { local: presentarLocal(local, completo, asistencia), asamblea };
@@ -703,6 +859,8 @@ async function actaHtml({ consultaUrl }) {
   .boton{margin-bottom:16px;padding:8px 14px;font-size:14px;cursor:pointer}
   h2{font-size:18px;margin:28px 0 8px;color:#2F7D32} h3{font-size:15px;margin:18px 0 4px}
   tr.gana td{font-weight:bold;background:#F1F8E9}
+  .si,.no{display:inline-block;margin:4px 0 8px;padding:4px 12px;border-radius:12px;font-weight:bold}
+  .si{background:#E6F4D7;color:#2F7D32} .no{background:#FDE2E2;color:#D93A3A} .si span,.no span{font-weight:normal;color:#555;font-size:12px}
   .firma-admin{margin-top:60px;width:320px;text-align:center;font-weight:bold}
   .firma-admin .linea{border-top:1px solid #333;margin-bottom:6px} .firma-admin span{font-weight:normal;color:#555;font-size:12px}
   @media print{.boton{display:none} body{margin:10mm}}
@@ -726,6 +884,78 @@ ${votacionesHtml}
   return { __crudo: true, tipo: 'text/html; charset=utf-8', cuerpo: html };
 }
 
+// ---------- Orden del día ----------
+
+function lineasOrden(texto) {
+  return String(texto || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+async function editarOrdenDia({ parametros, cuerpo }) {
+  const id = Number(parametros.id);
+  const lineas = lineasOrden(cuerpo.orden_dia);
+  if (lineas.length > 60) throw new ErrorApi(400, 'El orden del día puede tener máximo 60 puntos.');
+  if (lineas.some((l) => l.length > 300)) throw new ErrorApi(400, 'Cada punto puede tener máximo 300 letras.');
+  const { rowCount } = await consulta(
+    `UPDATE asambleas SET orden_dia = $2,
+       punto_actual = CASE WHEN punto_actual IS NOT NULL AND punto_actual >= $3 THEN NULL ELSE punto_actual END
+     WHERE id = $1`,
+    [id, lineas.join('\n'), lineas.length]
+  );
+  if (!rowCount) throw new ErrorApi(404, 'Esa asamblea no existe.');
+  tiempoReal.avisar('asamblea');
+  return { asamblea: await asambleaElegida(id) };
+}
+
+async function cambiarPunto({ parametros, cuerpo }) {
+  const id = Number(parametros.id);
+  const a = await asambleaElegida(id);
+  const total = lineasOrden(a.orden_dia).length;
+  let punto = cuerpo.punto === null || cuerpo.punto === undefined ? null : Number(cuerpo.punto);
+  if (punto !== null && (!Number.isInteger(punto) || punto < 0 || punto >= total)) throw new ErrorApi(400, 'Ese punto no está en el orden del día.');
+  await consulta('UPDATE asambleas SET punto_actual = $2 WHERE id = $1', [id, punto]);
+  tiempoReal.avisar('asamblea');
+  return { asamblea: await asambleaElegida(id) };
+}
+
+// ---------- PIN de los locales ----------
+
+const PIN_ALEATORIO = `lpad((floor(random() * 10000))::int::text, 4, '0')`;
+
+async function generarPines({ cuerpo }) {
+  const todos = cuerpo.todos === true;
+  const { rowCount } = await consulta(
+    todos
+      ? `UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE activo`
+      : `UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE activo AND (pin IS NULL OR pin = '')`
+  );
+  intentosPin.clear();
+  return { ok: true, actualizados: rowCount };
+}
+
+async function generarPinLocal({ parametros }) {
+  const { rows } = await consulta(`UPDATE locales SET pin = ${PIN_ALEATORIO} WHERE id = $1 RETURNING pin, numero`, [Number(parametros.id)]);
+  if (!rows[0]) throw new ErrorApi(404, 'Ese local no existe.');
+  intentosPin.delete(Number(parametros.id));
+  return { ok: true, numero: rows[0].numero, pin: rows[0].pin };
+}
+
+// Tarjetas para imprimir y entregar con la convocatoria (una por local).
+async function tarjetasPin() {
+  const { rows } = await consulta(`SELECT ${CAMPOS_LOCAL} FROM locales l WHERE l.activo ORDER BY ${ORDEN_NATURAL}`);
+  const e = escaparHtml;
+  const tarjetas = rows.map((l) => `<div class="t"><div class="m">${e(COPROPIEDAD)}</div><div class="l">Local ${e(l.numero)}</div>
+    <div class="n">${e(l.propietario_nombre)}</div><div class="p">PIN: <b>${e(l.pin || '----')}</b></div>
+    <div class="i">Para entrar a la asamblea escribe tu número de local y este PIN. No lo compartas.</div></div>`).join('');
+  const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>PIN de los locales</title>
+<style>body{font-family:Arial,Helvetica,sans-serif;margin:16px} .boton{margin-bottom:12px;padding:8px 14px;font-size:14px}
+.g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} .t{border:2px dashed #8DC53C;border-radius:14px;padding:12px;break-inside:avoid}
+.m{color:#2F7D32;font-weight:bold;font-size:11px;text-transform:uppercase} .l{font-size:22px;font-weight:bold;margin-top:4px}
+.n{color:#555;font-size:12px;margin-bottom:6px} .p{font-size:20px} .p b{letter-spacing:4px;font-size:26px} .i{font-size:11px;color:#555;margin-top:6px}
+@media print{.boton{display:none} body{margin:8mm}}</style></head><body>
+<button class="boton" onclick="window.print()">Imprimir o guardar como PDF</button><div class="g">${tarjetas}</div></body></html>`;
+  return { __crudo: true, tipo: 'text/html; charset=utf-8', cuerpo: html };
+}
+
 async function cambiarClave({ sesion, cuerpo }) {
   const { rows } = await consulta('SELECT clave_hash FROM administradores WHERE id = $1', [sesion.admin_id]);
   if (!rows[0] || !compararClave(cuerpo.actual || '', rows[0].clave_hash)) throw new ErrorApi(400, 'La contraseña actual no es correcta.');
@@ -741,7 +971,9 @@ async function cambiarClave({ sesion, cuerpo }) {
 const rutas = [
   ['GET', '/api/salud', salud, null],
   ['GET', '/api/publico/local/:numero', consultarLocalPublico, null],
+  ['GET', '/api/publico/identificar/:texto', identificar, null],
   ['POST', '/api/acceso', ingresarConLocal, null],
+  ['POST', '/api/acceso/agregar', agregarLocal, 'sesion'],
   ['POST', '/api/admin/ingreso', ingresarAdministradora, null],
 
   ['GET', '/api/sesion', miSesion, 'sesion'],
@@ -755,6 +987,11 @@ const rutas = [
   ['POST', '/api/admin/locales/ejemplo', cargarEjemplo, 'admin'],
   ['POST', '/api/admin/locales/borrar-todos', borrarTodosLosLocales, 'admin'],
   ['DELETE', '/api/admin/locales/:id/apoderado', quitarApoderado, 'admin'],
+  ['POST', '/api/admin/locales/pines', generarPines, 'admin'],
+  ['POST', '/api/admin/locales/:id/pin', generarPinLocal, 'admin'],
+  ['GET', '/api/admin/informes/pines', tarjetasPin, 'admin'],
+  ['PUT', '/api/admin/asambleas/:id/orden', editarOrdenDia, 'admin'],
+  ['PUT', '/api/gestion/asambleas/:id/punto', cambiarPunto, 'gestion'],
   ['PUT', '/api/admin/locales/:id', editarLocal, 'admin'],
   ['DELETE', '/api/admin/locales/:id', desactivarLocal, 'admin'],
 
@@ -773,4 +1010,6 @@ const rutas = [
   ['PUT', '/api/admin/clave', cambiarClave, 'gestion'],
 ];
 
-module.exports = { rutas, asambleaAbierta, asambleaElegida, buscarLocalPorNumero, asistenciaDeLocal };
+module.exports = {
+  rutas, asambleaAbierta, asambleaElegida, buscarLocalPorNumero, asistenciaDeLocal, localesDeSesion, calcularQuorum, lineasOrden,
+};

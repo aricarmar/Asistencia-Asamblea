@@ -9,6 +9,17 @@ import '../../widgets/comunes.dart';
 
 const _opcionesPorDefecto = ['Sí', 'No', 'Abstención'];
 
+const _mayorias = {
+  'simple': ('Mayoría simple', 'Más del 50 % del coeficiente presente vota la primera opción (Sí).'),
+  'calificada': ('Mayoría calificada (70 %)', 'Al menos el 70 % del coeficiente TOTAL vota la primera opción (Sí). '
+      'Para decisiones como reformar el reglamento; confírmalo con la administración.'),
+  'eleccion': ('Elección', 'Gana la opción con más coeficiente (por ejemplo, para elegir personas).'),
+};
+
+const _tiempos = [0, 60, 120, 180, 300, 600];
+
+String _textoTiempo(int s) => s == 0 ? 'Sin límite' : '${s ~/ 60} min';
+
 /// Votaciones (logística y administradora): crear preguntas, abrirlas, ver resultados en vivo y cerrarlas.
 class VotacionesPestana extends StatefulWidget {
   const VotacionesPestana({super.key});
@@ -112,6 +123,20 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
     if (ok) await _accion(() => Api.i.delete('/api/gestion/preguntas/${p.id}?forzar=si'), 'Pregunta borrada.');
   }
 
+  Future<void> _marcarPunto(int? punto) async {
+    final a = _asamblea;
+    if (a == null) return;
+    try {
+      await Api.i.put('/api/gestion/asambleas/${a.id}/punto', {'punto': punto});
+      await _cargar();
+    } on ApiError catch (e) {
+      if (mounted) mostrarMensaje(context, e.mensaje, error: true);
+    }
+  }
+
+  Future<void> _masTiempo(Pregunta p) =>
+      _accion(() => Api.i.post('/api/gestion/preguntas/${p.id}/tiempo', {'segundos': 60}), 'Se agregó 1 minuto.');
+
   Future<void> _votoManual(Pregunta p) async {
     final ok = await showDialog<bool>(context: context, builder: (_) => _DialogoVotoManual(pregunta: p));
     if (ok == true) _cargar();
@@ -189,6 +214,16 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
                         detalle: 'Para hacer preguntas, la administradora debe abrir la asamblea.',
                       ),
                     if (_error != null) Aviso(icono: Icons.cloud_off, color: colores.error, texto: _error!),
+                    if (asamblea.ordenDia.isNotEmpty)
+                      TarjetaOrdenDia(puntos: asamblea.ordenDia, actual: asamblea.puntoActual, alTocar: abierta ? _marcarPunto : null)
+                    else
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'Sin orden del día. La administradora lo escribe en Asambleas → Orden del día.',
+                          style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
+                        ),
+                      ),
                     if (abierta && _preguntas.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 24),
@@ -241,6 +276,24 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
                 ),
                 const SizedBox(height: 6),
                 Text(p.texto, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+                if (p.segundosRestantes != null) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(30)),
+                        child: CuentaRegresiva(segundos: p.segundosRestantes!, color: Colores.verdeOscuro),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.tonalIcon(
+                        onPressed: () => _masTiempo(p),
+                        icon: const Icon(Icons.more_time),
+                        label: const Text('+1 min'),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -249,7 +302,7 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (r != null) BarrasResultados(resultados: r),
+                if (r != null) BarrasResultados(resultados: r, parcial: true),
                 const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
@@ -303,6 +356,13 @@ class _VotacionesPestanaState extends State<VotacionesPestana> with RefrescoEnVi
               ],
             ),
             Text(p.texto, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            if (p.sinAbrir) ...[
+              const SizedBox(height: 4),
+              Text(
+                '${p.regla}${p.duracionSegundos != null ? ' · Tiempo: ${_textoTiempo(p.duracionSegundos!)}' : ''}',
+                style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
+              ),
+            ],
             const SizedBox(height: 10),
             if (p.sinAbrir)
               Wrap(
@@ -369,6 +429,8 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
   late final TextEditingController _texto;
   final _nuevaOpcion = TextEditingController();
   late List<String> _opciones;
+  late String _mayoria;
+  late int _tiempo;
   bool _guardando = false;
   String? _error;
 
@@ -379,6 +441,9 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
     super.initState();
     _texto = TextEditingController(text: widget.pregunta?.texto ?? '');
     _opciones = List<String>.from(widget.pregunta?.opciones ?? _opcionesPorDefecto);
+    _mayoria = widget.pregunta?.mayoria ?? 'simple';
+    final d = widget.pregunta?.duracionSegundos ?? 0;
+    _tiempo = _tiempos.contains(d) ? d : 0;
   }
 
   @override
@@ -420,7 +485,12 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
       _error = null;
     });
     try {
-      final cuerpo = {'texto': _texto.text.trim(), 'opciones': _opciones};
+      final cuerpo = {
+        'texto': _texto.text.trim(),
+        'opciones': _opciones,
+        'mayoria': _mayoria,
+        'duracion_segundos': _tiempo == 0 ? null : _tiempo,
+      };
       if (_editando) {
         await Api.i.put('/api/gestion/preguntas/${widget.pregunta!.id}', cuerpo);
         if (abrir) await Api.i.post('/api/gestion/preguntas/${widget.pregunta!.id}/abrir');
@@ -517,6 +587,38 @@ class _FormularioPreguntaPantallaState extends State<FormularioPreguntaPantalla>
                         icon: const Icon(Icons.add),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 22),
+                  Text('Tipo de decisión', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  for (final e in _mayorias.entries)
+                    OpcionSeleccion(
+                      icono: e.key == 'eleccion' ? Icons.how_to_vote_outlined : Icons.gavel,
+                      titulo: e.value.$1,
+                      subtitulo: e.value.$2,
+                      seleccionada: _mayoria == e.key,
+                      alTocar: () => setState(() => _mayoria = e.key),
+                    ),
+                  const SizedBox(height: 14),
+                  Text('Tiempo para votar', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final t in _tiempos)
+                        ChoiceChip(
+                          avatar: Icon(t == 0 ? Icons.all_inclusive : Icons.timer_outlined, size: 18),
+                          label: Text(_textoTiempo(t)),
+                          selected: _tiempo == t,
+                          onSelected: (_) => setState(() => _tiempo = t),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Con tiempo, la votación se cierra sola al terminar. Logística puede darle +1 minuto.',
+                    style: TextStyle(color: colores.onSurfaceVariant, fontSize: 12.5),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 14),

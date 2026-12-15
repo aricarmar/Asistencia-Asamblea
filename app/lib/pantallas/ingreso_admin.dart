@@ -6,18 +6,24 @@ import '../tema.dart';
 import 'admin/inicio_admin.dart';
 
 class IngresoAdminPantalla extends StatefulWidget {
-  const IngresoAdminPantalla({super.key});
+  /// Usuario escrito en la casilla del número de local (admin o logistica).
+  final String? usuario;
+  final String? rol;
+  const IngresoAdminPantalla({super.key, this.usuario, this.rol});
 
   @override
   State<IngresoAdminPantalla> createState() => _IngresoAdminPantallaState();
 }
 
 class _IngresoAdminPantallaState extends State<IngresoAdminPantalla> {
-  final _usuario = TextEditingController();
+  late final TextEditingController _usuario = TextEditingController(text: widget.usuario ?? '');
   final _clave = TextEditingController();
   bool _verClave = false;
   bool _cargando = false;
   String? _error;
+
+  bool get _conUsuario => (widget.usuario ?? '').isNotEmpty;
+  bool get _esLogistica => widget.rol == 'logistica';
 
   @override
   void dispose() {
@@ -78,29 +84,32 @@ class _IngresoAdminPantallaState extends State<IngresoAdminPantalla> {
                         children: [
                           const LogoTrebolis(ancho: 170),
                           const SizedBox(height: 16),
-                          const Text(
-                            'ADMINISTRACIÓN',
-                            style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 1),
+                          Text(
+                            _esLogistica ? 'LOGÍSTICA' : 'ADMINISTRACIÓN',
+                            style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 1),
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Administradora o logística · $nombreCopropiedad',
+                            nombreCopropiedad,
                             textAlign: TextAlign.center,
                             style: TextStyle(color: Colors.white70),
                           ),
                           const SizedBox(height: 24),
-                          _etiqueta('USUARIO'),
-                          TextField(
-                            controller: _usuario,
-                            autocorrect: false,
-                            autofillHints: const [AutofillHints.username],
-                            textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(hintText: 'Usuario', prefixIcon: Icon(Icons.person_outline)),
-                          ),
-                          const SizedBox(height: 14),
+                          if (!_conUsuario) ...[
+                            _etiqueta('USUARIO'),
+                            TextField(
+                              controller: _usuario,
+                              autocorrect: false,
+                              autofillHints: const [AutofillHints.username],
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(hintText: 'Usuario', prefixIcon: Icon(Icons.person_outline)),
+                            ),
+                            const SizedBox(height: 14),
+                          ],
                           _etiqueta('CONTRASEÑA'),
                           TextField(
                             controller: _clave,
+                            autofocus: _conUsuario,
                             obscureText: !_verClave,
                             autofillHints: const [AutofillHints.password],
                             textInputAction: TextInputAction.go,

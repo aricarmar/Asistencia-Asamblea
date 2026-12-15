@@ -8,12 +8,13 @@ const COPROPIEDAD = process.env.NOMBRE_COPROPIEDAD || 'Trebolis Capellanía Cent
 
 const CONSULTAS = {
   locales: `SELECT id, numero, coeficiente::text AS coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre,
-              apoderado_cedula, apoderado_registrado_por, activo, actualizado_en FROM locales ORDER BY id`,
-  asambleas: `SELECT id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado, abierta_en, cerrada_en, creado_en
-              FROM asambleas ORDER BY id`,
+              apoderado_cedula, apoderado_registrado_por, activo, actualizado_en, pin FROM locales ORDER BY id`,
+  asambleas: `SELECT id, nombre, to_char(fecha, 'YYYY-MM-DD') AS fecha, estado, abierta_en, cerrada_en, creado_en,
+              orden_dia, punto_actual FROM asambleas ORDER BY id`,
   asistencias: `SELECT id, asamblea_id, local_id, tipo, asistente_nombre, asistente_cedula, coeficiente::text AS coeficiente,
               registrado_por, hora_ingreso FROM asistencias ORDER BY id`,
-  preguntas: `SELECT id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en FROM preguntas ORDER BY id`,
+  preguntas: `SELECT id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
+              mayoria, duracion_segundos, cierra_en FROM preguntas ORDER BY id`,
   votos: `SELECT id, pregunta_id, local_id, opcion, coeficiente::text AS coeficiente, tipo, votante_nombre, votante_cedula,
               registrado_por, hora FROM votos ORDER BY id`,
 };
@@ -24,6 +25,7 @@ async function exportar() {
     const { rows } = await consulta(sql);
     tablas[nombre] = rows;
   }
+  tablas.configuracion = (await consulta('SELECT clave, valor FROM configuracion ORDER BY clave')).rows;
   const fecha = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const datos = { tipo: 'respaldo-asistencia-asamblea', version: 1, copropiedad: COPROPIEDAD, creado: new Date().toISOString(), tablas };
   return {
@@ -59,17 +61,19 @@ async function importar({ cuerpo }) {
     for (const l of t.locales) {
       await bd.query(
         `INSERT INTO locales (id, numero, coeficiente, propietario_nombre, propietario_cedula, apoderado_nombre, apoderado_cedula,
-           apoderado_registrado_por, activo, actualizado_en)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()))`,
+           apoderado_registrado_por, activo, actualizado_en, pin)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::timestamptz, now()),
+           COALESCE($11, lpad((floor(random() * 10000))::int::text, 4, '0')))`,
         [l.id, l.numero, l.coeficiente, l.propietario_nombre, l.propietario_cedula, l.apoderado_nombre, l.apoderado_cedula,
-          l.apoderado_registrado_por, l.activo !== false, l.actualizado_en]
+          l.apoderado_registrado_por, l.activo !== false, l.actualizado_en, l.pin || null]
       );
     }
     for (const a of t.asambleas) {
       await bd.query(
-        `INSERT INTO asambleas (id, nombre, fecha, estado, abierta_en, cerrada_en, creado_en)
-         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()))`,
-        [a.id, a.nombre, a.fecha, a.estado, a.abierta_en, a.cerrada_en, a.creado_en]
+        `INSERT INTO asambleas (id, nombre, fecha, estado, abierta_en, cerrada_en, creado_en, orden_dia, punto_actual)
+         VALUES ($1, $2, $3::date, $4, $5::timestamptz, $6::timestamptz, COALESCE($7::timestamptz, now()), $8, $9)`,
+        [a.id, a.nombre, a.fecha, a.estado, a.abierta_en, a.cerrada_en, a.creado_en, a.orden_dia || '',
+          a.punto_actual === undefined ? null : a.punto_actual]
       );
     }
     for (const a of t.asistencias) {
@@ -81,9 +85,12 @@ async function importar({ cuerpo }) {
     }
     for (const p of t.preguntas) {
       await bd.query(
-        `INSERT INTO preguntas (id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz, $8::timestamptz, COALESCE($9::timestamptz, now()))`,
-        [p.id, p.asamblea_id, p.numero, p.texto, JSON.stringify(p.opciones), p.estado, p.abierta_en, p.cerrada_en, p.creado_en]
+        `INSERT INTO preguntas (id, asamblea_id, numero, texto, opciones, estado, abierta_en, cerrada_en, creado_en,
+           mayoria, duracion_segundos, cierra_en)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::timestamptz, $8::timestamptz, COALESCE($9::timestamptz, now()),
+           $10, $11, $12::timestamptz)`,
+        [p.id, p.asamblea_id, p.numero, p.texto, JSON.stringify(p.opciones), p.estado, p.abierta_en, p.cerrada_en, p.creado_en,
+          p.mayoria || 'simple', p.duracion_segundos ?? null, p.cierra_en ?? null]
       );
     }
     for (const v of t.votos) {
@@ -92,6 +99,12 @@ async function importar({ cuerpo }) {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz)`,
         [v.id, v.pregunta_id, v.local_id, v.opcion, v.coeficiente, v.tipo, v.votante_nombre, v.votante_cedula, v.registrado_por, v.hora]
       );
+    }
+    if (Array.isArray(t.configuracion)) {
+      await bd.query('DELETE FROM configuracion');
+      for (const c of t.configuracion) {
+        await bd.query('INSERT INTO configuracion (clave, valor) VALUES ($1, $2)', [c.clave, String(c.valor)]);
+      }
     }
     // Los contadores de id siguen después del último número cargado.
     for (const tabla of ['locales', 'asambleas', 'asistencias', 'preguntas', 'votos']) {

@@ -5,10 +5,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { rutas: rutasBase } = require('./rutas');
-const { rutasVotacion } = require('./votaciones');
+const { rutasVotacion, cerrarVencidas } = require('./votaciones');
+const { rutasConfiguracion } = require('./configuracion');
 const { rutasRespaldo } = require('./respaldo');
 
-const rutas = [...rutasBase, ...rutasVotacion, ...rutasRespaldo];
+const rutas = [...rutasBase, ...rutasVotacion, ...rutasRespaldo, ...rutasConfiguracion];
 const { verificar } = require('./token');
 const { ErrorApi } = require('./utilidades');
 const bd = require('./bd');
@@ -168,6 +169,10 @@ async function arrancar(puerto = Number(process.env.PORT || 3000)) {
   await bd.preparar();
   const servidor = crearServidor();
   await new Promise((resolve) => servidor.listen(puerto, resolve));
+  // Revisa cada 2 segundos si alguna votación con tiempo ya terminó.
+  const reloj = setInterval(() => cerrarVencidas().catch(() => {}), 2000);
+  reloj.unref();
+  servidor.on('close', () => clearInterval(reloj));
   const puertoReal = servidor.address().port;
   console.log(`API de Asistencia a Asamblea escuchando en el puerto ${puertoReal}`);
   if (fs.existsSync(path.join(CARPETA_WEB, 'index.html')) && process.env.NODE_ENV !== 'test') {

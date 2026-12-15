@@ -130,6 +130,43 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
     if (ok) await _accion(() => Api.i.post('/api/admin/asambleas/${a.id}/cerrar'), 'Asamblea cerrada.');
   }
 
+  Future<void> _ordenDia(Asamblea a) async {
+    final campo = TextEditingController(text: a.ordenDia.join('\n'));
+    final guardar = await showDialog<bool>(
+      context: context,
+      builder: (contexto) => AlertDialog(
+        title: const Text('Orden del día'),
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Escribe un punto por línea. Todos lo verán en la app y en la pantalla para proyectar.'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: campo,
+                minLines: 8,
+                maxLines: 16,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  hintText: 'Verificación del quórum\nLectura y aprobación del orden del día\nInforme de la administración\n...',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(contexto, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(contexto, true), child: const Text('Guardar')),
+        ],
+      ),
+    );
+    if (guardar == true) {
+      await _accion(() => Api.i.put('/api/admin/asambleas/${a.id}/orden', {'orden_dia': campo.text}), 'Orden del día guardado.');
+    }
+  }
+
   Future<void> _borrar(Asamblea a) async {
     if (a.asistentes == 0) {
       final ok = await confirmar(
@@ -224,6 +261,11 @@ class _AsambleasPestanaState extends State<AsambleasPestana> with RefrescoEnVivo
                                     icon: const Icon(Icons.stop),
                                     label: const Text('Cerrar'),
                                   ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _ordenDia(a),
+                                  icon: const Icon(Icons.list_alt),
+                                  label: Text(a.ordenDia.isEmpty ? 'Orden del día' : 'Orden del día (${a.ordenDia.length})'),
+                                ),
                                 OutlinedButton.icon(
                                   onPressed: () => abrirEnlace(
                                     context,

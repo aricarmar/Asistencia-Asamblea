@@ -19,23 +19,49 @@ Usa la misma tecnología del proyecto de parqueaderos:
 2. Ve su local, su coeficiente y el propietario (con la cédula parcialmente oculta).
 3. Elige **«Soy el propietario»** o **«Soy el apoderado»**. El apoderado escribe sus **nombres**, **apellidos** y **cédula**.
 4. Si la asamblea está abierta, **su asistencia queda registrada al ingresar** y el quórum sube en todas las pantallas.
-5. Tiene dos pestañas: **Mi asistencia** (estado y quórum) y **Locales** (escribe un número y ve coeficiente, propietario y apoderado).
+5. Tiene dos pestañas: **Mi asistencia** (su estado, el quórum y los datos de **su** local) y **Votación**.
+   Cada propietario o apoderado **solo ve la información de su propio local**.
+
+**Seguridad: PIN por local**
+- Cada local tiene un **PIN de 4 dígitos** que se genera solo. Sandra lo entrega con la convocatoria:
+  *Locales → Imprimir PINs* (tarjetas para recortar). *Generar PINs nuevos* invalida los anteriores.
+- Al ingresar se pide número de local + PIN. Con 5 intentos fallidos, ese local se bloquea 5 minutos.
+- Si alguien pierde el PIN, Sandra o logística lo ven en *Consultar*, y Sandra puede generar otro en *Editar local*.
+- Se puede apagar en el menú de Sandra → *Configuración*.
+
+**Varios locales por persona**
+- Quien representa varios locales entra con uno y toca **«Agregar otro local»** (número + PIN de cada uno).
+- Vota **una sola vez** por todos y su voto suma los coeficientes.
+- En *Configuración* Sandra puede poner un **máximo de locales por persona con poder** (0 = sin límite).
+
+**Orden del día y pantalla para proyectar**
+- Sandra escribe el orden del día en *Asambleas → Orden del día* (un punto por línea).
+- Logística marca el punto que se está tratando en *Votaciones*; todos lo ven resaltado.
+- Menú → **Pantalla para proyectar** (para el video beam): quórum en vivo, pregunta con cuenta regresiva y cuántos han votado,
+  resultado con APROBADA / NO APROBADA, orden del día y QR para entrar. El ojo de arriba muestra u oculta los resultados en vivo.
 
 **Votaciones**
-1. La persona de **logística** escribe la pregunta y sus opciones (por defecto *Sí / No / Abstención*) y toca **Abrir votación**.
+1. La persona de **logística** escribe la pregunta y sus opciones (por defecto *Sí / No / Abstención*), elige el **tipo de decisión**
+   y el **tiempo**, y toca **Abrir votación**.
+   - *Mayoría simple*: aprobada si la primera opción (Sí) tiene más del 50 % del coeficiente presente.
+   - *Mayoría calificada*: aprobada si la primera opción tiene al menos el 70 % del coeficiente total.
+   - *Elección*: gana la opción con más coeficiente.
+   - Con tiempo (1, 2, 3, 5 o 10 min), la votación se cierra sola; logística puede dar **+1 min**.
 2. En el celular de todos los asistentes se abre sola la pestaña **Votación** con las opciones y el aviso *«Tu voto vale X % (Local N)»*.
 3. Cada local vota **una sola vez** y solo si registró asistencia. Logística puede registrar votos manuales y quitar un voto para corregir.
 4. Logística ve los resultados **en vivo por coeficiente**; al **cerrar**, todos ven el resultado.
 5. Las votaciones salen en el **acta** y en el **Excel de votaciones**.
 
 **Administradora: Sandra Libey Martinez Real** (usuario `admin`)
+Hay **una sola casilla de ingreso** para todos: Sandra escribe `admin` (y logística `logistica`) donde va el número de local,
+y la app le pide la contraseña.
 - **Quórum:** porcentaje de coeficiente presente, locales presentes, propietarios, apoderados y últimos en llegar.
 - **Consultar:** escribe un número de local y ve propietario y apoderado con cédula completa; puede registrar la asistencia o editar el local.
 - **Asistencia:** lista de asistentes, registro manual, quitar registros, **descargar Excel** y **acta para imprimir o guardar como PDF**.
 - **Locales:** crear, editar, quitar y **pegar la lista completa desde Excel** (usa `plantillas/plantilla-locales.xlsx`, que ya trae los locales 1 al 51).
 - **Asambleas:** crear, abrir y cerrar. Solo puede haber una abierta a la vez.
 
-**Logística** (usuario `logistica`, la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia y Votaciones.
+**Logística** (escribe `logistica` en la casilla del número de local; la cuenta la crea la administradora en su menú → *Usuario de logística*): ve Quórum, Consultar, Asistencia y Votaciones.
 
 Hay quórum cuando el coeficiente presente supera el 50 %.
 

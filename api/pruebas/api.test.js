@@ -44,7 +44,7 @@ async function pedir(metodo, ruta, { cuerpo, token } = {}) {
 }
 
 test.before(async () => {
-  await bd.pool.query('DROP TABLE IF EXISTS votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
+  await bd.pool.query('DROP TABLE IF EXISTS configuracion, votos, preguntas, asistencias, asambleas, locales, administradores CASCADE');
   servidor = await arrancar(0);
   base = `http://127.0.0.1:${servidor.address().port}`;
 });
@@ -53,6 +53,15 @@ test.after(async () => {
   tiempoReal.cerrar();
   await new Promise((r) => servidor.close(r));
   await bd.pool.end();
+});
+
+test('una sola casilla: número de local o usuario del personal', async () => {
+  const admin = await pedir('GET', '/api/publico/identificar/%20ADMIN%20');
+  assert.equal(admin.estado, 200);
+  assert.equal(admin.datos.tipo, 'personal');
+  assert.equal(admin.datos.rol, 'administradora');
+  const nada = await pedir('GET', '/api/publico/identificar/xyz');
+  assert.equal(nada.estado, 404);
 });
 
 test('la API responde y la base está lista', async () => {
@@ -68,6 +77,9 @@ test('ingreso de la administradora', async () => {
   assert.equal(bien.estado, 200);
   assert.equal(bien.datos.rol, 'administradora');
   tokenAdmin = bien.datos.token;
+  // Las primeras pruebas no usan PIN; el PIN se prueba al final.
+  const conf = await pedir('PUT', '/api/admin/configuracion', { token: tokenAdmin, cuerpo: { exigir_pin: false } });
+  assert.equal(conf.datos.exigir_pin, false);
 });
 
 test('rutas protegidas exigen sesión', async () => {
@@ -118,7 +130,9 @@ test('consulta pública del local muestra la cédula oculta', async () => {
   assert.equal(r.estado, 200);
   assert.equal(r.datos.local.numero, 'L-2');
   assert.equal(r.datos.local.propietario.cedula, '****3456');
-  assert.equal(r.datos.local.apoderado.cedula, '******4050');
+  // Antes de ingresar no se muestran los datos del apoderado.
+  assert.equal(r.datos.local.apoderado, null);
+  assert.equal(r.datos.local.tiene_apoderado, true);
   const no = await pedir('GET', '/api/publico/local/999');
   assert.equal(no.estado, 404);
   assert.match(no.datos.error, /no está registrado/);
@@ -206,10 +220,16 @@ test('el apoderado se registra solo con nombre y cédula', async () => {
   assert.equal(admin.datos.local.apoderado.cedula, '1098765432');
   assert.equal(admin.datos.local.apoderado.registrado_por, 'apoderado');
   assert.equal(admin.datos.local.asistencia.cedula, '1098765432');
-  // El propietario de otro local ve la cédula oculta.
-  const visto = await pedir('GET', '/api/locales/2', { token: tokenPropietario101 });
-  assert.equal(visto.datos.local.apoderado.cedula, '******5432');
-  assert.equal(visto.datos.local.asistencia.cedula, '******5432');
+  // Un propietario no puede ver el local de otro, solo el suyo.
+  const otro = await pedir('GET', '/api/locales/2', { token: tokenPropietario101 });
+  assert.equal(otro.estado, 403);
+  assert.match(otro.datos.error, /Solo puedes ver/);
+  const propio = await pedir('GET', '/api/locales/1', { token: tokenPropietario101 });
+  assert.equal(propio.estado, 200);
+  // La pantalla de ingreso tampoco muestra quién registró la asistencia.
+  const publico = await pedir('GET', '/api/publico/local/2');
+  assert.equal(publico.datos.local.asistencia.tipo, 'apoderado');
+  assert.equal(publico.datos.local.asistencia.nombre, undefined);
 });
 
 test('apoderado cargado por la administradora entra sin volver a escribir datos', async () => {
@@ -412,6 +432,12 @@ test('la administradora crea la cuenta de logística', async () => {
   assert.equal((await pedir('GET', '/api/admin/asistencias', { token: tokenLogistica })).estado, 200);
   const consulta = await pedir('GET', '/api/locales/1', { token: tokenLogistica });
   assert.ok(!consulta.datos.local.propietario.cedula.includes('*'));
+  const ident = await pedir('GET', '/api/publico/identificar/logistica');
+  assert.equal(ident.datos.tipo, 'personal');
+  assert.equal(ident.datos.rol, 'logistica');
+  const local = await pedir('GET', '/api/publico/identificar/5');
+  assert.equal(local.datos.tipo, 'local');
+  assert.equal(local.datos.local.numero, '5');
 });
 
 test('no se pueden crear preguntas sin asamblea abierta', async () => {
@@ -620,4 +646,194 @@ test('respaldo: se descarga y se vuelve a cargar igual', async () => {
   assert.equal(lista.datos.preguntas[0].resultados.votaron_locales, votosAntes);
   const pagina = await fetch(`${base}/api/admin/respaldo/importar?token=${tokenAdmin}`);
   assert.match(await pagina.text(), /Cargar respaldo/);
+});
+
+// ---------------- PIN, varios locales, mayorías, tiempo, orden del día y proyección ----------------
+
+async function pinDe(numero) {
+  const r = await pedir('GET', `/api/locales/${numero}`, { token: tokenAdmin });
+  return r.datos.local.pin;
+}
+
+test('PIN del local: se pide, avisa los intentos y bloquea al quinto error', async () => {
+  const conf = await pedir('PUT', '/api/admin/configuracion', { token: tokenAdmin, cuerpo: { exigir_pin: true } });
+  assert.equal(conf.datos.exigir_pin, true);
+  const ident = await pedir('GET', '/api/publico/identificar/7');
+  assert.equal(ident.datos.exigir_pin, true);
+  const pin7 = await pinDe('7');
+  assert.match(pin7, /^\d{4}$/);
+  // Propietarios no ven el PIN de nadie
+  const vistaPropia = await pedir('GET', '/api/publico/local/7');
+  assert.equal(vistaPropia.datos.local.pin, undefined);
+
+  const sinPin = await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario' } });
+  assert.equal(sinPin.estado, 400);
+  const malo = pin7 === '0000' ? '1111' : '0000';
+  const primero = await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario', pin: malo } });
+  assert.equal(primero.estado, 403);
+  assert.match(primero.datos.error, /quedan 4 intentos/);
+  for (let i = 0; i < 3; i += 1) await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario', pin: malo } });
+  const bloqueo = await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario', pin: malo } });
+  assert.equal(bloqueo.estado, 429);
+  const aunBloqueado = await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario', pin: pin7 } });
+  assert.equal(aunBloqueado.estado, 429);
+  // Otro local con su PIN correcto entra sin problema
+  const bien = await pedir('POST', '/api/acceso', { cuerpo: { numero: '8', tipo: 'propietario', pin: await pinDe('8') } });
+  assert.equal(bien.estado, 200);
+});
+
+let tokenVarios;
+let preguntaVarios;
+
+test('una persona agrega varios locales y vota una sola vez por todos', async () => {
+  const entrada = await pedir('POST', '/api/acceso', { cuerpo: { numero: '9', tipo: 'propietario', pin: await pinDe('9') } });
+  assert.equal(entrada.estado, 200);
+  tokenVarios = entrada.datos.token;
+  const malo = await pedir('POST', '/api/acceso/agregar', { token: tokenVarios, cuerpo: { numero: '10', tipo: 'apoderado', pin: 'x' } });
+  assert.equal(malo.estado, 400);
+  const agregado = await pedir('POST', '/api/acceso/agregar', {
+    token: tokenVarios, cuerpo: { numero: '10', tipo: 'apoderado', pin: await pinDe('10') },
+  });
+  assert.equal(agregado.estado, 200, JSON.stringify(agregado.datos));
+  tokenVarios = agregado.datos.token;
+  const repetido = await pedir('POST', '/api/acceso/agregar', { token: tokenVarios, cuerpo: { numero: '9', tipo: 'propietario', pin: await pinDe('9') } });
+  assert.equal(repetido.estado, 409);
+
+  const sesion = await pedir('GET', '/api/sesion', { token: tokenVarios });
+  assert.deepEqual(sesion.datos.locales.map((l) => l.numero), ['9', '10']);
+  const coef9 = sesion.datos.locales[0].coeficiente;
+  const coef10 = sesion.datos.locales[1].coeficiente;
+  assert.equal(sesion.datos.coeficiente_total, Number((coef9 + coef10).toFixed(6)));
+  assert.ok(sesion.datos.locales.every((l) => l.asistencia));
+  // El 10 quedó como apoderado a nombre del propietario del 9
+  const l10 = await pedir('GET', '/api/locales/10', { token: tokenAdmin });
+  assert.equal(l10.datos.local.asistencia.tipo, 'apoderado');
+  assert.equal(l10.datos.local.asistencia.nombre, sesion.datos.nombre);
+  // Puede ver sus dos locales pero no otros
+  assert.equal((await pedir('GET', '/api/locales/10', { token: tokenVarios })).estado, 200);
+  assert.equal((await pedir('GET', '/api/locales/11', { token: tokenVarios })).estado, 403);
+
+  const creada = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Aprueba la pintura de fachada?', mayoria: 'simple', abrir: true },
+  });
+  assert.equal(creada.estado, 200, JSON.stringify(creada.datos));
+  preguntaVarios = creada.datos.pregunta.id;
+  const actual = await pedir('GET', '/api/votacion/actual', { token: tokenVarios });
+  assert.equal(actual.datos.puede_votar, true);
+  assert.equal(actual.datos.local_numero, '9, 10');
+  assert.equal(actual.datos.coeficiente, Number((coef9 + coef10).toFixed(6)));
+  const voto = await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: preguntaVarios, opcion: 0 } });
+  assert.equal(voto.estado, 200);
+  assert.deepEqual(voto.datos.locales, ['9', '10']);
+  const otraVez = await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: preguntaVarios, opcion: 1 } });
+  assert.equal(otraVez.estado, 409);
+  assert.match(otraVez.datos.error, /Tus locales ya votaron/);
+});
+
+test('límite de locales que una persona puede representar como apoderada', async () => {
+  await pedir('PUT', '/api/admin/configuracion', { token: tokenAdmin, cuerpo: { max_locales_por_persona: 1 } });
+  const uno = await pedir('POST', '/api/acceso', {
+    cuerpo: { numero: '11', tipo: 'apoderado', pin: await pinDe('11'), apoderado_nombre: 'Mario Gómez', apoderado_cedula: '77665544' },
+  });
+  assert.equal(uno.estado, 200, JSON.stringify(uno.datos));
+  const dos = await pedir('POST', '/api/acceso/agregar', {
+    token: uno.datos.token, cuerpo: { numero: '12', tipo: 'apoderado', pin: await pinDe('12') },
+  });
+  assert.equal(dos.estado, 409);
+  assert.match(dos.datos.error, /máximo 1 local/);
+  await pedir('PUT', '/api/admin/configuracion', { token: tokenAdmin, cuerpo: { max_locales_por_persona: 0 } });
+  const ahora = await pedir('POST', '/api/acceso/agregar', {
+    token: uno.datos.token, cuerpo: { numero: '12', tipo: 'apoderado', pin: await pinDe('12') },
+  });
+  assert.equal(ahora.estado, 200);
+});
+
+test('mayoría simple, calificada (70 %) y elección', async () => {
+  const cerrada = await pedir('POST', `/api/gestion/preguntas/${preguntaVarios}/cerrar`, { token: tokenLogistica });
+  const r = cerrada.datos.pregunta.resultados;
+  assert.equal(r.mayoria, 'simple');
+  assert.equal(r.aprobada, r.opciones[0].coeficiente > r.presentes_coeficiente / 2);
+  assert.equal(r.porcentaje_favor, r.opciones[0].porcentaje_presentes);
+
+  const calificada = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Aprueba reformar el reglamento?', mayoria: 'calificada', abrir: true },
+  });
+  const idCal = calificada.datos.pregunta.id;
+  await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: idCal, opcion: 0 } });
+  const rc = (await pedir('POST', `/api/gestion/preguntas/${idCal}/cerrar`, { token: tokenLogistica })).datos.pregunta.resultados;
+  assert.equal(rc.mayoria, 'calificada');
+  assert.equal(rc.aprobada, false); // dos locales no llegan al 70 % del total
+  assert.match(rc.regla, /70 %/);
+
+  const eleccion = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Quién preside?', opciones: ['Ana', 'Luis'], mayoria: 'eleccion' },
+  });
+  assert.equal(eleccion.datos.pregunta.resultados.aprobada, null);
+  assert.equal((await pedir('POST', '/api/gestion/preguntas', { token: tokenLogistica, cuerpo: { texto: '¿X?', mayoria: 'rara' } })).estado, 400);
+  await pedir('DELETE', `/api/gestion/preguntas/${eleccion.datos.pregunta.id}`, { token: tokenLogistica });
+});
+
+test('temporizador: cuenta regresiva, +1 minuto y cierre automático', async () => {
+  assert.equal((await pedir('POST', '/api/gestion/preguntas', { token: tokenLogistica, cuerpo: { texto: '¿T?', duracion_segundos: 5 } })).estado, 400);
+  const p = await pedir('POST', '/api/gestion/preguntas', {
+    token: tokenLogistica, cuerpo: { texto: '¿Aprueba el horario nuevo?', duracion_segundos: 60, abrir: true },
+  });
+  assert.equal(p.estado, 200, JSON.stringify(p.datos));
+  const id = p.datos.pregunta.id;
+  assert.ok(p.datos.pregunta.segundos_restantes > 55 && p.datos.pregunta.segundos_restantes <= 60);
+  const mas = await pedir('POST', `/api/gestion/preguntas/${id}/tiempo`, { token: tokenLogistica, cuerpo: { segundos: 60 } });
+  assert.ok(mas.datos.pregunta.segundos_restantes > 115);
+  const vista = await pedir('GET', '/api/votacion/actual', { token: tokenVarios });
+  assert.ok(vista.datos.pregunta.segundos_restantes > 100);
+  // Se acaba el tiempo
+  await bd.pool.query("UPDATE preguntas SET cierra_en = now() - interval '1 second' WHERE id = $1", [id]);
+  const tarde = await pedir('POST', '/api/votacion/votar', { token: tokenVarios, cuerpo: { pregunta_id: id, opcion: 0 } });
+  assert.equal(tarde.estado, 409);
+  const despues = await pedir('GET', '/api/votacion/actual', { token: tokenVarios });
+  assert.equal(despues.datos.pregunta, null);
+  assert.equal(despues.datos.ultima.id, id);
+});
+
+test('orden del día: la administradora lo escribe y logística marca el punto', async () => {
+  const q = await pedir('GET', '/api/quorum', { token: tokenAdmin });
+  const id = q.datos.asamblea.id;
+  const texto = '  Verificación del quórum \n\nLectura del acta anterior\nAprobación del presupuesto 2027\n';
+  assert.equal((await pedir('PUT', `/api/admin/asambleas/${id}/orden`, { token: tokenLogistica, cuerpo: { orden_dia: texto } })).estado, 403);
+  const o = await pedir('PUT', `/api/admin/asambleas/${id}/orden`, { token: tokenAdmin, cuerpo: { orden_dia: texto } });
+  assert.equal(o.estado, 200);
+  assert.equal(o.datos.asamblea.orden_dia, 'Verificación del quórum\nLectura del acta anterior\nAprobación del presupuesto 2027');
+  assert.equal((await pedir('PUT', `/api/gestion/asambleas/${id}/punto`, { token: tokenLogistica, cuerpo: { punto: 9 } })).estado, 400);
+  const punto = await pedir('PUT', `/api/gestion/asambleas/${id}/punto`, { token: tokenLogistica, cuerpo: { punto: 1 } });
+  assert.equal(punto.datos.asamblea.punto_actual, 1);
+  const s = await pedir('GET', '/api/sesion', { token: tokenVarios });
+  assert.equal(s.datos.asamblea.punto_actual, 1);
+});
+
+test('pantalla para proyectar', async () => {
+  assert.equal((await pedir('GET', '/api/gestion/proyeccion', { token: tokenVarios })).estado, 403);
+  const p = await pedir('GET', '/api/gestion/proyeccion', { token: tokenLogistica });
+  assert.equal(p.estado, 200);
+  assert.ok(p.datos.quorum.locales_presentes > 0);
+  assert.equal(p.datos.orden_dia.length, 3);
+  assert.equal(p.datos.punto_actual, 1);
+  assert.equal(p.datos.pregunta, null);
+  assert.ok(p.datos.ultima.resultados);
+});
+
+test('PIN: la administradora los regenera e imprime las tarjetas', async () => {
+  const l = await pedir('GET', '/api/locales/7', { token: tokenAdmin });
+  const nuevo = await pedir('POST', `/api/admin/locales/${l.datos.local.id}/pin`, { token: tokenAdmin });
+  assert.match(nuevo.datos.pin, /^\d{4}$/);
+  // Al regenerar el PIN se quita el bloqueo del local
+  const entra = await pedir('POST', '/api/acceso', { cuerpo: { numero: '7', tipo: 'propietario', pin: nuevo.datos.pin } });
+  assert.equal(entra.estado, 200);
+  const todos = await pedir('POST', '/api/admin/locales/pines', { token: tokenAdmin, cuerpo: { todos: true } });
+  assert.ok(todos.datos.actualizados > 50);
+  const html = await (await fetch(`${base}/api/admin/informes/pines?token=${tokenAdmin}`)).text();
+  assert.ok(html.includes('PIN: <b>'));
+  assert.equal((await fetch(`${base}/api/admin/informes/pines?token=${tokenLogistica}`)).status, 403);
+  const acta = await (await fetch(`${base}/api/admin/informes/acta?token=${tokenAdmin}`)).text();
+  assert.ok(acta.includes('NO APROBADA') || acta.includes('APROBADA'));
+  const csv = await (await fetch(`${base}/api/gestion/informes/votaciones.csv?token=${tokenAdmin}`)).text();
+  assert.ok(csv.includes('Tipo de decisión'));
 });

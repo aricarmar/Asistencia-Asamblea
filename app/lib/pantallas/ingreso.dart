@@ -46,14 +46,18 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
       if (mounted && _cargando) setState(() => _lento = true);
     });
     try {
-      final datos = await Api.i.get('/api/publico/local/${Uri.encodeComponent(numero)}');
+      final datos = await Api.i.get('/api/publico/identificar/${Uri.encodeComponent(numero)}');
       if (!mounted) return;
       _temporizador?.cancel();
       setState(() {
         _cargando = false;
         _lento = false;
       });
-      await Navigator.push(context, MaterialPageRoute(builder: (_) => IdentificacionPantalla(datos: datos)));
+      // La administradora y logística escriben su usuario en la misma casilla y luego la contraseña.
+      final Widget siguiente = datos['tipo'] == 'personal'
+          ? IngresoAdminPantalla(usuario: '${datos['usuario']}', rol: '${datos['rol']}')
+          : IdentificacionPantalla(datos: datos);
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => siguiente));
     } on ApiError catch (e) {
       if (mounted) setState(() => _error = e.mensaje);
     } finally {
@@ -191,23 +195,6 @@ class _IngresoPantallaState extends State<IngresoPantalla> {
                               Colores.texto,
                             ),
                           ],
-                          SizedBox(height: compacto ? 18 : 28),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(foregroundColor: Colors.white),
-                            onPressed: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const IngresoAdminPantalla()),
-                            ),
-                            icon: const Icon(Icons.admin_panel_settings_outlined),
-                            label: const Text(
-                              'Ingreso de administración y logística',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                decoration: TextDecoration.underline,
-                                decorationColor: Colors.white,
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                     ),

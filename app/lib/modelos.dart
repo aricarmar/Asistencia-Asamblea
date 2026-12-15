@@ -68,6 +68,9 @@ class Local {
   final bool activo;
   final Asistencia? asistencia;
 
+  /// Solo llega para la administradora y logística.
+  final String? pin;
+
   Local({
     required this.id,
     required this.numero,
@@ -76,6 +79,7 @@ class Local {
     required this.apoderado,
     required this.activo,
     required this.asistencia,
+    this.pin,
   });
 
   bool get presente => asistencia != null;
@@ -88,6 +92,7 @@ class Local {
         apoderado: Persona.desde(j['apoderado']),
         activo: j['activo'] != false,
         asistencia: Asistencia.desde(j['asistencia']),
+        pin: _texto(j['pin']),
       );
 }
 
@@ -99,6 +104,8 @@ class Asamblea {
   final String? horaApertura;
   final String? horaCierre;
   final int asistentes;
+  final List<String> ordenDia;
+  final int? puntoActual;
 
   Asamblea({
     required this.id,
@@ -108,6 +115,8 @@ class Asamblea {
     this.horaApertura,
     this.horaCierre,
     this.asistentes = 0,
+    this.ordenDia = const [],
+    this.puntoActual,
   });
 
   bool get abierta => estado == 'abierta';
@@ -124,6 +133,8 @@ class Asamblea {
       horaApertura: _texto(j['hora_apertura']),
       horaCierre: _texto(j['hora_cierre']),
       asistentes: _entero(j['asistentes']),
+      ordenDia: (_texto(j['orden_dia']) ?? '').split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList(),
+      puntoActual: j['punto_actual'] == null ? null : _entero(j['punto_actual']),
     );
   }
 }
@@ -195,6 +206,12 @@ class ResultadoOpcion {
 }
 
 class Resultados {
+  final String mayoria;
+  final String regla;
+
+  /// true = aprobada, false = no aprobada, null = elección (no aplica).
+  final bool? aprobada;
+  final double? porcentajeFavor;
   final List<ResultadoOpcion> opciones;
   final int votaronLocales;
   final double votaronCoeficiente;
@@ -205,6 +222,10 @@ class Resultados {
   final int? ganadora;
 
   Resultados({
+    this.mayoria = 'simple',
+    this.regla = '',
+    this.aprobada,
+    this.porcentajeFavor,
     required this.opciones,
     required this.votaronLocales,
     required this.votaronCoeficiente,
@@ -218,6 +239,10 @@ class Resultados {
   static Resultados? desde(dynamic j) {
     if (j is! Map) return null;
     return Resultados(
+      mayoria: _texto(j['mayoria']) ?? 'simple',
+      regla: _texto(j['regla']) ?? '',
+      aprobada: j['aprobada'] is bool ? j['aprobada'] as bool : null,
+      porcentajeFavor: j['porcentaje_favor'] == null ? null : _decimal(j['porcentaje_favor']),
       opciones: (j['opciones'] as List? ?? const []).whereType<Map>().map(ResultadoOpcion.desde).toList(),
       votaronLocales: _entero(j['votaron_locales']),
       votaronCoeficiente: _decimal(j['votaron_coeficiente']),
@@ -239,6 +264,12 @@ class Pregunta {
   final String? horaApertura;
   final String? horaCierre;
   final Resultados? resultados;
+  final String mayoria;
+  final String regla;
+  final int? duracionSegundos;
+
+  /// Segundos que le quedan a la votación abierta (null si no tiene tiempo).
+  final int? segundosRestantes;
 
   Pregunta({
     required this.id,
@@ -249,6 +280,10 @@ class Pregunta {
     this.horaApertura,
     this.horaCierre,
     this.resultados,
+    this.mayoria = 'simple',
+    this.regla = '',
+    this.duracionSegundos,
+    this.segundosRestantes,
   });
 
   bool get abierta => estado == 'abierta';
@@ -267,6 +302,10 @@ class Pregunta {
       horaApertura: _texto(j['hora_apertura']),
       horaCierre: _texto(j['hora_cierre']),
       resultados: Resultados.desde(j['resultados']),
+      mayoria: _texto(j['mayoria']) ?? 'simple',
+      regla: _texto(j['regla']) ?? '',
+      duracionSegundos: j['duracion_segundos'] == null ? null : _entero(j['duracion_segundos']),
+      segundosRestantes: j['segundos_restantes'] == null ? null : _entero(j['segundos_restantes']),
     );
   }
 }
