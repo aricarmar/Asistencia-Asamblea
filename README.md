@@ -119,18 +119,16 @@ Las tablas se crean solas cuando arranca la API (`api/src/esquema.sql`).
 3. Al terminar, copia la dirección del servicio, por ejemplo `https://asistencia-asamblea-api.onrender.com`.
 4. Pruébala abriendo `https://TU-DIRECCION.onrender.com/api/salud`. Debe decir `"ok": true`.
 
-### 4. Web y APK con GitHub Actions
+### 4. Página web con GitHub Actions
 1. En GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**
    - Nombre: `API_URL`
    - Valor: la dirección de Render (sin `/` al final).
 2. **Settings → Pages → Source: GitHub Actions**.
-3. **Actions → Probar y publicar (web + APK) → Run workflow**.
-4. Cuando termine en verde (unos 10 minutos):
-   - **Página web:** `https://TU-USUARIO.github.io/Asistencia-Asamblea/`
-   - **APK:** `https://TU-USUARIO.github.io/Asistencia-Asamblea/descargas/asamblea-trebolis.apk`
-     (también queda en *Actions → la ejecución → Artifacts*). Envíalo por WhatsApp como documento.
+3. **Actions → Probar y publicar (web) → Run workflow**.
+4. Cuando termine en verde (unos 5 minutos): **Página web:** `https://TU-USUARIO.github.io/Asistencia-Asamblea/`
 
-Cada vez que subas cambios a `main`, se vuelve a probar y publicar todo solo.
+Cada vez que subas cambios a `main`, se prueban las 3 partes (pruebas de la API, compilar web, publicar) y la página se publica sola.
+El **APK** y la **app de Windows** se compilan en tu PC (siguiente sección).
 
 ---
 
@@ -204,4 +202,4 @@ Quien no tenga celular: **logística** registra su asistencia y su voto a mano.
 ## Notas
 - Los propietarios y apoderados ven las cédulas de otros locales con los últimos 4 dígitos; la administradora las ve completas.
 - Si un local ya registró asistencia, otra persona no puede registrarlo de nuevo; la administradora puede corregirlo.
-- El APK está firmado con la llave de prueba de GitHub Actions. Si una versión nueva no se instala encima, desinstala la anterior.
+- El APK se firma con la llave de prueba de tu PC. Si una versión nueva no se instala encima, desinstala la anterior.

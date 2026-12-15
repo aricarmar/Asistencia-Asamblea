@@ -63,8 +63,6 @@ class _CompartirPantallaState extends State<CompartirPantalla> {
     return Api.urlWeb;
   }
 
-  String get _enlaceApk => '${Api.urlWeb}descargas/asamblea-trebolis.apk';
-
   Future<void> _copiar(String texto, String aviso) async {
     await Clipboard.setData(ClipboardData(text: texto));
     if (mounted) mostrarMensaje(context, aviso);
@@ -74,11 +72,10 @@ class _CompartirPantallaState extends State<CompartirPantalla> {
       ? 'Asamblea $nombreCopropiedad $tipoCopropiedad\n\n'
           '1. Conéctate al Wi-Fi de la asamblea.\n'
           '2. Abre este enlace: $_enlaceWeb\n'
-          '3. Escribe el número de tu local y toca INGRESAR.'
+          '3. Toca «Propietario o apoderado» y escribe el número de tu local.'
       : 'Asamblea $nombreCopropiedad $tipoCopropiedad\n\n'
           'Para registrar tu asistencia y votar, abre: $_enlaceWeb\n\n'
-          'O instala la app en Android: $_enlaceApk\n\n'
-          'Solo necesitas el número de tu local.';
+          'Toca «Propietario o apoderado» y escribe el número de tu local.';
 
   @override
   Widget build(BuildContext context) {
@@ -209,20 +206,10 @@ class _CompartirPantallaState extends State<CompartirPantalla> {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  'Envía el archivo del APK por WhatsApp como «Documento», o comparte este enlace. '
+                                  'Envía por WhatsApp como «Documento» el archivo asamblea-trebolis.apk, que queda en la carpeta '
+                                  '«Asamblea Trebolis» del Escritorio cuando compilas en tu PC. '
                                   'Al instalarlo, Android puede pedir permitir «instalar apps desconocidas».',
                                   style: TextStyle(color: colores.onSurfaceVariant),
-                                ),
-                                const SizedBox(height: 8),
-                                SelectableText(_enlaceApk, style: const TextStyle(fontWeight: FontWeight.w600)),
-                                const SizedBox(height: 10),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: OutlinedButton.icon(
-                                    onPressed: () => _copiar(_enlaceApk, 'Enlace del APK copiado.'),
-                                    icon: const Icon(Icons.copy),
-                                    label: const Text('Copiar enlace del APK'),
-                                  ),
                                 ),
                               ],
                             ),
